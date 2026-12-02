@@ -179,9 +179,29 @@ async function loginCustomer({ email, password }) {
   // frontend shows the verification step instead of a dead error.
   // Accounts created before verification existed have no value and
   // count as verified (see publicCustomer).
+  //
+  // Signing in with the right password also sends a FRESH signup code
+  // right here — the user must not have to hunt for "Resend code" to
+  // get one. A failed issue/send (60s cooldown, hourly cap, mail
+  // down) is swallowed: the 403 below still fires and the code step
+  // still shows, and the previous code / resend still work.
   if (customer.emailVerified === false) {
+    let freshCodeSent = false;
+    try {
+      const code = await issueCode(customer.email, "signup");
+      const { sent } = await sendVerificationCodeEmail({
+        to: customer.email,
+        name: customer.name,
+        code,
+      });
+      freshCodeSent = sent;
+    } catch (err) {
+      // Rate limit or send failure — fall through to the 403.
+    }
     const err = new Error(
-      "Your email is not verified yet — check your inbox for the 6-digit code."
+      freshCodeSent
+        ? "Your email is not verified yet — we just sent a fresh 6-digit code to your inbox."
+        : "Your email is not verified yet — check your inbox for the 6-digit code."
     );
     err.status = 403;
     err.code = "EMAIL_NOT_VERIFIED";

@@ -33,6 +33,14 @@ const { store, newId } = require("../utils/store");
 // whole store) — imported here and re-exported so existing importers
 // (routes/auth.js, routes/config.js) do not change.
 const { isEmailConfigured, sendEmail, storeEmail } = require("./email");
+const {
+  para,
+  detailsTable,
+  actionButton,
+  accountUrl,
+  adminOrdersUrl,
+  wrapEmail,
+} = require("./emailTemplate");
 
 function toNotification(d) {
   return {
@@ -118,8 +126,9 @@ function naira(n) {
 
 // Record the in-app notification and email the recipient, when an email
 // address is known. `email` is the recipient's address (undefined skips
-// email); `audience` is "admin" or a customer id.
-async function notify({ audience, email, type, title, message, orderId }) {
+// email); `audience` is "admin" or a customer id. `html` is the styled
+// version of the same message — the in-app record keeps the plain text.
+async function notify({ audience, email, type, title, message, orderId, html }) {
   const record = await recordNotification({
     audience,
     type,
@@ -128,7 +137,7 @@ async function notify({ audience, email, type, title, message, orderId }) {
     orderId,
   });
   if (email) {
-    await sendEmail({ to: email, subject: title, text: message });
+    await sendEmail({ to: email, subject: title, text: message, html });
   }
   return record;
 }
@@ -148,7 +157,7 @@ function buyerEmail(order) {
 // even if it is both an admin account and the store email. Email still
 // never breaks the request: sendEmail skips silently when Brevo is not
 // configured and logs failures instead of throwing.
-async function notifyAdmin({ type, title, message, orderId }) {
+async function notifyAdmin({ type, title, message, orderId, html }) {
   await recordNotification({
     audience: "admin",
     type,
@@ -167,116 +176,225 @@ async function notifyAdmin({ type, title, message, orderId }) {
       return true;
     });
   for (const email of emails) {
-    await sendEmail({ to: email, subject: title, text: message });
+    await sendEmail({ to: email, subject: title, text: message, html });
   }
 }
 
 // Buyer side of an event. Registered customers get the in-app record
 // (shown in My Account) plus email when an address is on file; guests
 // get email only.
-async function notifyBuyer(order, { type, title, message }) {
+async function notifyBuyer(order, { type, title, message, html }) {
   const audience = buyerAudience(order);
   const email = buyerEmail(order);
   if (audience) {
-    await notify({ audience, email, type, title, message, orderId: order.id });
+    await notify({ audience, email, type, title, message, orderId: order.id, html });
   } else if (email) {
-    await sendEmail({ to: email, subject: title, text: message });
+    await sendEmail({ to: email, subject: title, text: message, html });
   }
 }
 
 async function notifyOrderPlaced(order) {
   const total = naira(order.total);
+  const details = detailsTable([
+    ["Order", order.id],
+    ["Total", total],
+    ["Payment", order.paymentMethod],
+  ]);
+  const adminMessage =
+    `${order.customer.name} placed an order for ${total} ` +
+    `(${order.paymentMethod}). Order ${order.id}.`;
   await notifyAdmin({
     type: "order_placed",
     title: `New order ${order.id} — ${total}`,
-    message:
-      `${order.customer.name} placed an order for ${total} ` +
-      `(${order.paymentMethod}). Order ${order.id}.`,
+    message: adminMessage,
     orderId: order.id,
+    html: wrapEmail({
+      heading: `New order ${order.id}`,
+      bodyHtml:
+        para(adminMessage) +
+        details +
+        actionButton("View orders", adminOrdersUrl()),
+      bodyText: adminMessage,
+    }).html,
   });
+  const buyerMessage =
+    `Thanks, ${order.customer.name}. Your order ${order.id} for ${total} ` +
+    `is received (${order.paymentMethod}). ` +
+    (order.paymentMethod === "Bank transfer"
+      ? "Transfer the total to the account shown at checkout, using your order reference, and tap \"I have transferred\" so we can confirm it."
+      : "We will call you to confirm delivery.");
   await notifyBuyer(order, {
     type: "order_placed",
     title: `Order received — ${order.id}`,
-    message:
-      `Thanks, ${order.customer.name}. Your order ${order.id} for ${total} ` +
-      `is received (${order.paymentMethod}). ` +
-      (order.paymentMethod === "Bank transfer"
-        ? "Transfer the total to the account shown at checkout, using your order reference, and tap \"I have transferred\" so we can confirm it."
-        : "We will call you to confirm delivery."),
+    message: buyerMessage,
+    html: wrapEmail({
+      heading: "Order received",
+      bodyHtml:
+        para(buyerMessage) +
+        details +
+        actionButton("View my account", accountUrl()),
+      bodyText: buyerMessage,
+    }).html,
   });
 }
 
 async function notifyPaymentConfirmed(order) {
   const total = naira(order.total);
+  const details = detailsTable([
+    ["Order", order.id],
+    ["Total", total],
+    ["Payment", order.paymentMethod],
+  ]);
+  const adminMessage =
+    `${order.paymentMethod} payment of ${total} confirmed for order ` +
+    `${order.id} (${order.customer.name}).`;
   await notifyAdmin({
     type: "payment_confirmed",
     title: `Payment confirmed — ${order.id} (${total})`,
-    message:
-      `${order.paymentMethod} payment of ${total} confirmed for order ` +
-      `${order.id} (${order.customer.name}).`,
+    message: adminMessage,
     orderId: order.id,
+    html: wrapEmail({
+      heading: "Payment confirmed",
+      bodyHtml:
+        para(adminMessage) +
+        details +
+        actionButton("View orders", adminOrdersUrl()),
+      bodyText: adminMessage,
+    }).html,
   });
+  const buyerMessage =
+    `Your payment of ${total} for order ${order.id} is confirmed. ` +
+    `We will call you to confirm delivery.`;
   await notifyBuyer(order, {
     type: "payment_confirmed",
     title: `Payment confirmed — ${order.id}`,
-    message:
-      `Your payment of ${total} for order ${order.id} is confirmed. ` +
-      `We will call you to confirm delivery.`,
+    message: buyerMessage,
+    html: wrapEmail({
+      heading: "Payment confirmed",
+      bodyHtml:
+        para(buyerMessage) +
+        details +
+        actionButton("View my account", accountUrl()),
+      bodyText: buyerMessage,
+    }).html,
   });
 }
 
 async function notifyPaymentFailed(order, reason) {
   const total = naira(order.total);
+  const details = detailsTable([
+    ["Order", order.id],
+    ["Total", total],
+    ["Payment", order.paymentMethod],
+  ]);
+  const adminMessage =
+    `${order.customer.name} did not complete the ${order.paymentMethod} ` +
+    `payment of ${total} for order ${order.id} (${reason}). ` +
+    `No money was taken; the order was cancelled.`;
   await notifyAdmin({
     type: "payment_failed",
     title: `Payment not completed — ${order.id}`,
-    message:
-      `${order.customer.name} did not complete the ${order.paymentMethod} ` +
-      `payment of ${total} for order ${order.id} (${reason}). ` +
-      `No money was taken; the order was cancelled.`,
+    message: adminMessage,
     orderId: order.id,
+    html: wrapEmail({
+      heading: "Payment not completed",
+      bodyHtml:
+        para(adminMessage) +
+        details +
+        actionButton("View orders", adminOrdersUrl()),
+      bodyText: adminMessage,
+    }).html,
   });
+  const buyerMessage =
+    `Your ${order.paymentMethod} payment of ${total} for order ` +
+    `${order.id} was not completed (${reason}). No money was taken ` +
+    `and the order was cancelled — your cart is saved, so you can ` +
+    `try again or choose another payment method.`;
   await notifyBuyer(order, {
     type: "payment_failed",
     title: `Payment not completed — ${order.id}`,
-    message:
-      `Your ${order.paymentMethod} payment of ${total} for order ` +
-      `${order.id} was not completed (${reason}). No money was taken ` +
-      `and the order was cancelled — your cart is saved, so you can ` +
-      `try again or choose another payment method.`,
+    message: buyerMessage,
+    html: wrapEmail({
+      heading: "Payment not completed",
+      bodyHtml:
+        para(buyerMessage) +
+        details +
+        actionButton("View my account", accountUrl()),
+      bodyText: buyerMessage,
+    }).html,
   });
 }
 
 async function notifyTransferClaimed(order) {
   const total = naira(order.total);
+  const rows = [
+    ["Order", order.id],
+    ["Total", total],
+  ];
+  if (order.transferReference) {
+    rows.push(["Reference", order.transferReference]);
+  }
+  const details = detailsTable(rows);
+  const adminMessage =
+    `${order.customer.name} says they transferred ${total} for order ` +
+    `${order.id}` +
+    (order.transferReference
+      ? ` (reference: ${order.transferReference})`
+      : "") +
+    `. Check the bank account, then mark the order paid in the admin dashboard.`;
   await notifyAdmin({
     type: "transfer_claimed",
     title: `Transfer claimed — ${order.id} (${total})`,
-    message:
-      `${order.customer.name} says they transferred ${total} for order ` +
-      `${order.id}` +
-      (order.transferReference
-        ? ` (reference: ${order.transferReference})`
-        : "") +
-      `. Check the bank account, then mark the order paid in the admin dashboard.`,
+    message: adminMessage,
     orderId: order.id,
+    html: wrapEmail({
+      heading: "Transfer claimed",
+      bodyHtml:
+        para(adminMessage) +
+        details +
+        actionButton("View orders", adminOrdersUrl()),
+      bodyText: adminMessage,
+    }).html,
   });
+  const buyerMessage =
+    `Thanks — we noted your transfer of ${total} for order ${order.id}. ` +
+    `We will confirm it once the money arrives.`;
   await notifyBuyer(order, {
     type: "transfer_claimed",
     title: `Transfer noted — ${order.id}`,
-    message:
-      `Thanks — we noted your transfer of ${total} for order ${order.id}. ` +
-      `We will confirm it once the money arrives.`,
+    message: buyerMessage,
+    html: wrapEmail({
+      heading: "Transfer noted",
+      bodyHtml:
+        para(buyerMessage) +
+        details +
+        actionButton("View my account", accountUrl()),
+      bodyText: buyerMessage,
+    }).html,
   });
 }
 
 async function notifyMarkedPaid(order) {
+  const total = naira(order.total);
+  const message =
+    `Your payment of ${total} for order ${order.id} is ` +
+    `confirmed. We will call you to confirm delivery.`;
   await notifyBuyer(order, {
     type: "payment_confirmed",
     title: `Payment confirmed — ${order.id}`,
-    message:
-      `Your payment of ${naira(order.total)} for order ${order.id} is ` +
-      `confirmed. We will call you to confirm delivery.`,
+    message,
+    html: wrapEmail({
+      heading: "Payment confirmed",
+      bodyHtml:
+        para(message) +
+        detailsTable([
+          ["Order", order.id],
+          ["Total", total],
+          ["Payment", order.paymentMethod],
+        ]) +
+        actionButton("View my account", accountUrl()),
+      bodyText: message,
+    }).html,
   });
 }
 
@@ -288,11 +406,24 @@ async function notifyStatusChanged(order) {
     cancelled: "cancelled",
   };
   const label = labels[order.status] ?? order.status;
+  const message =
+    `Your order ${order.id} (${naira(order.total)}) is now ${label}.`;
   await notifyBuyer(order, {
     type: "order_status",
     title: `Order ${order.id} — ${label}`,
-    message:
-      `Your order ${order.id} (${naira(order.total)}) is now ${label}.`,
+    message,
+    html: wrapEmail({
+      heading: `Order ${order.id} — ${label}`,
+      bodyHtml:
+        para(message) +
+        detailsTable([
+          ["Order", order.id],
+          ["Total", naira(order.total)],
+          ["Status", label],
+        ]) +
+        actionButton("View my account", accountUrl()),
+      bodyText: message,
+    }).html,
   });
 }
 

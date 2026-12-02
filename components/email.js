@@ -39,8 +39,9 @@ function isEmailConfigured() {
 
 // One email via Brevo. Returns { sent: true } or { sent: false, reason }.
 // Never throws — callers must not fail a checkout or an auth step over
-// a failed email.
-async function sendEmail({ to, subject, text }) {
+// a failed email. Pass `html` as well as `text` and Brevo sends both
+// parts (htmlContent + textContent); text-only callers still work.
+async function sendEmail({ to, subject, text, html }) {
   if (!isEmailConfigured()) {
     return { sent: false, reason: "Brevo is not configured" };
   }
@@ -56,6 +57,7 @@ async function sendEmail({ to, subject, text }) {
         to: [{ email: to }],
         subject,
         textContent: text,
+        ...(html ? { htmlContent: html } : {}),
       }),
     });
     if (!res.ok) {
