@@ -2,8 +2,11 @@ const mongoose = require("mongoose");
 
 // Customer accounts — the store's own sign-up. There is no separate
 // admin login: admins are ordinary customer accounts with role "admin"
-// (promote one with `npm run make-admin -- you@example.com`). passwordHash
-// is NEVER returned in any API response; only the public shape
+// (promote one with `npm run make-admin -- you@example.com`), and
+// super admins are the same with role "super_admin" (promote one with
+// `npm run make-admin -- you@example.com --super`). Only a super
+// admin can add or remove admins. passwordHash is NEVER returned in
+// any API response; only the public shape
 // { id, name, email, phone, role, createdAt } leaves the server.
 const CustomerSchema = new mongoose.Schema(
   {
@@ -31,10 +34,12 @@ const CustomerSchema = new mongoose.Schema(
     // has second resolution, so a token issued in the same second as
     // a reset is indistinguishable from a fresh login by time alone.
     tokenVersion: { type: Number, default: 0 },
-    // "customer" by default; "admin" unlocks /admin and admin mail.
+    // "customer" by default; "admin" unlocks /admin and admin mail;
+    // "super_admin" unlocks all of that plus adding/removing admins.
+    // Only a super admin can change anyone's role.
     role: {
       type: String,
-      enum: ["customer", "admin"],
+      enum: ["customer", "admin", "super_admin"],
       default: "customer",
     },
   },

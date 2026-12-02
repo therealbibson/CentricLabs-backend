@@ -1,5 +1,6 @@
 // Customer JWT auth. Admins use the same JWT — requireAdmin
-// (middlewares/adminAuth.js) is this check plus role === "admin".
+// (middlewares/adminAuth.js) is this check plus role "admin" or
+// "super_admin".
 // Customer tokens are JWTs signed with JWT_SECRET and live for 7 days.
 const jwt = require("jsonwebtoken");
 const {

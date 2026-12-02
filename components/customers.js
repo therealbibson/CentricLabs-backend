@@ -352,37 +352,61 @@ async function countAdmins() {
     .length;
 }
 
-// Every admin user (for admin mail). In-memory roles only exist while
-// the server runs; the make-admin script needs MongoDB for this reason.
+// How many super admins exist — the last one can never be demoted,
+// or nobody would be left who can add admins.
+async function countSuperAdmins() {
+  if (isDbConnected()) {
+    return CustomerModel.countDocuments({ role: "super_admin" });
+  }
+  return store.customers.filter((c) => (c.role ?? "customer") === "super_admin")
+    .length;
+}
+
+// Every admin user (plain admins AND super admins) — for admin mail.
+// In-memory roles only exist while the server runs; the make-admin
+// script needs MongoDB for this reason.
 async function getAdminCustomers() {
   if (isDbConnected()) {
-    const docs = await CustomerModel.find({ role: "admin" }).lean();
+    const docs = await CustomerModel.find({
+      role: { $in: ["admin", "super_admin"] },
+    }).lean();
     return docs.map(publicCustomer);
   }
   return store.customers
-    .filter((c) => (c.role ?? "customer") === "admin")
+    .filter((c) => ["admin", "super_admin"].includes(c.role ?? "customer"))
     .map((c) => publicCustomer({ ...c, _id: undefined }));
 }
 
 // Change a customer's role. Returns the updated public shape, or null
-// when the id does not exist. Demoting the last admin is refused with a
-// 400 — make someone else admin first.
+// when the id does not exist. Guards: demoting the last super admin
+// is refused with a 400 — there must always be at least one, or
+// nobody could add admins any more. Demoting the last plain admin is
+// refused only while no super admin exists — a super admin can do
+// everything an admin can, so /admin stays reachable.
 async function setCustomerRole(id, role) {
-  if (role !== "admin" && role !== "customer") {
-    throw badRequest("role must be 'admin' or 'customer'.");
+  if (role !== "admin" && role !== "customer" && role !== "super_admin") {
+    throw badRequest("role must be 'admin', 'super_admin' or 'customer'.");
   }
   const customer = await findById(id);
   if (!customer) return null;
-  if (
-    role === "customer" &&
-    (customer.role ?? "customer") === "admin" &&
-    (await countAdmins()) <= 1
-  ) {
-    const err = new Error(
-      "Cannot remove the last admin — make another user admin first."
-    );
-    err.status = 400;
-    throw err;
+  const current = customer.role ?? "customer";
+  if (role === "customer" && current === "super_admin") {
+    if ((await countSuperAdmins()) <= 1) {
+      const err = new Error(
+        "Cannot remove the last super admin — make another user super admin first."
+      );
+      err.status = 400;
+      throw err;
+    }
+  }
+  if (role === "customer" && current === "admin") {
+    if ((await countAdmins()) <= 1 && (await countSuperAdmins()) === 0) {
+      const err = new Error(
+        "Cannot remove the last admin — make another user admin first."
+      );
+      err.status = 400;
+      throw err;
+    }
   }
   if (isDbConnected()) {
     const updated = await CustomerModel.findByIdAndUpdate(
@@ -423,6 +447,7 @@ module.exports = {
   getCustomerRecord,
   getAllCustomers,
   countAdmins,
+  countSuperAdmins,
   getAdminCustomers,
   setCustomerRole,
 };

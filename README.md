@@ -100,8 +100,9 @@ The backend uses Mongoose with models in `models/`: `Product`, `Service`,
 | GET | `/api/orders` | Orders placed since the server started |
 | POST | `/api/quotes` | Request a service quote |
 | GET | `/api/quotes` | Quote requests since the server started |
-| POST | `/api/admin/customers/:id/make-admin` | 🔒 Make a registered customer an admin |
-| POST | `/api/admin/customers/:id/remove-admin` | 🔒 Remove admin (never the last admin) |
+| POST | `/api/admin/customers/:id/make-admin` | 🔒🔒 Make a registered customer an admin |
+| POST | `/api/admin/customers/:id/make-super-admin` | 🔒🔒 Make a registered customer a super admin |
+| POST | `/api/admin/customers/:id/remove-admin` | 🔒🔒 Remove admin (never the last super admin; never the last admin while no super admin exists) |
 | GET | `/api/admin/stats` | 🔒 Dashboard totals + low stock + recent orders |
 | GET | `/api/admin/customers` | 🔒 Customers derived from orders & quotes |
 | GET | `/api/admin/quotes` | 🔒 Quote requests (with status) |
@@ -111,26 +112,32 @@ The backend uses Mongoose with models in `models/`: `Product`, `Service`,
 | PUT | `/api/orders/:id` | 🔒 Update order status |
 | PUT | `/api/quotes/:id` | 🔒 Update quote status |
 
-🔒 = requires `Authorization: Bearer <customer JWT>` from a signed-in account with role `admin` (see Admin access below).
+🔒 = requires `Authorization: Bearer <customer JWT>` from a signed-in account with role `admin` or `super_admin` (see Admin access below). 🔒🔒 = same, but only a `super_admin` may call it.
 
 ## Admin access
 
 There is no separate admin login and no shared admin password.
 Admins are ordinary customer accounts with `role: "admin"` — they sign
 in on the storefront like any customer, and `/admin` opens for them.
+Super admins (`role: "super_admin"`) can do everything an admin can,
+plus add and remove admins — only a super admin can change anyone's
+role, whether from the dashboard (Customers page) or with the script.
 
-To get the first admin, register an account on the storefront, then
-run this where the backend runs (same `.env`, needs `MONGODB_URI`):
+To get the first super admin, register an account on the storefront,
+then run this where the backend runs (same `.env`, needs `MONGODB_URI`):
 
 ```bash
-npm run make-admin -- you@example.com
-# → "… is now an admin — sign in normally on the storefront to reach /admin."
+npm run make-admin -- you@example.com --super
+# → "… is now a super admin — sign in normally on the storefront to reach /admin."
 ```
 
 More admins can be made from the dashboard (Customers page) or with
-the same command; remove one with `--revoke`. The last admin can never
-be removed — make someone else admin first. Admin notification mail
-goes to every admin user's account email.
+the same command (without `--super` for a plain admin); remove one
+with `--revoke`. The last super admin can never be removed — make
+another user super admin first — and the last plain admin can never
+be removed while no super admin exists. Admin notification mail
+goes to every admin and super admin user's account email, and to the
+store email (STORE_EMAIL) regardless of the admins.
 
 ```bash
 curl http://localhost:4000/api/admin/stats -H "Authorization: Bearer <customer JWT>"

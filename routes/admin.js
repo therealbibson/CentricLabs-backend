@@ -1,7 +1,7 @@
 const express = require("express");
 const multer = require("multer");
 const { asyncHandler } = require("../middlewares/errorHandler");
-const { requireAdmin } = require("../middlewares/adminAuth");
+const { requireAdmin, requireSuperAdmin } = require("../middlewares/adminAuth");
 const { getStats, getCustomers } = require("../components/admin");
 const { getQuotes } = require("../components/quotes");
 const { getOrderById, markOrderPaid } = require("../components/orders");
@@ -30,12 +30,15 @@ router.get(
   })
 );
 
-// Make a registered customer an admin (or take it away). Only
+// Make a registered customer an admin (or take it away). Only a
+// super admin can do this — a plain admin gets a 403. Only
 // registered accounts can be admins — guests have no account to sign
-// in with. Demoting the last admin is refused (see setCustomerRole).
+// in with. Demoting the last admin is refused while no super admin
+// exists, and demoting the last super admin is always refused
+// (see setCustomerRole).
 router.post(
   "/customers/:id/make-admin",
-  requireAdmin,
+  requireSuperAdmin,
   asyncHandler(async (req, res) => {
     const updated = await setCustomerRole(req.params.id, "admin");
     if (!updated) {
@@ -47,8 +50,21 @@ router.post(
 );
 
 router.post(
+  "/customers/:id/make-super-admin",
+  requireSuperAdmin,
+  asyncHandler(async (req, res) => {
+    const updated = await setCustomerRole(req.params.id, "super_admin");
+    if (!updated) {
+      res.status(404).json({ error: "Customer not found." });
+      return;
+    }
+    res.json(updated);
+  })
+);
+
+router.post(
   "/customers/:id/remove-admin",
-  requireAdmin,
+  requireSuperAdmin,
   asyncHandler(async (req, res) => {
     const updated = await setCustomerRole(req.params.id, "customer");
     if (!updated) {

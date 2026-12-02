@@ -9,10 +9,11 @@ const {
 
 const router = express.Router();
 
-// One audience per caller: an admin customer's JWT reads the admin
-// feed (new orders, payments, transfer claims); any other customer
-// JWT reads that customer's own feed. A request with no valid token
-// gets 401 — notifications are never shared across accounts.
+// One audience per caller: an admin or super admin customer's JWT
+// reads the admin feed (new orders, payments, transfer claims); any
+// other customer JWT reads that customer's own feed. A request with
+// no valid token gets 401 — notifications are never shared across
+// accounts.
 function resolveAudience(req, res, next) {
   optionalCustomer(req, res, () => {
     if (!req.customer) {
@@ -20,7 +21,9 @@ function resolveAudience(req, res, next) {
       return;
     }
     req.audience =
-      req.customer.role === "admin" ? "admin" : req.customer.id;
+      req.customer.role === "admin" || req.customer.role === "super_admin"
+        ? "admin"
+        : req.customer.id;
     next();
   });
 }

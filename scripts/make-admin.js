@@ -1,6 +1,12 @@
-// Make a customer an admin (or take it away):
-//   npm run make-admin -- you@example.com          promote
-//   npm run make-admin -- you@example.com --revoke  demote
+// Make a customer an admin or super admin (or take it away):
+//   npm run make-admin -- you@example.com          promote to admin
+//   npm run make-admin -- you@example.com --super   promote to super admin
+//   npm run make-admin -- you@example.com --revoke  demote to customer
+//
+// Only a super admin can add or remove admins — this script is how
+// the FIRST super admin is made (there is nobody else who could do
+// it yet). A super admin can do everything an admin can, plus manage
+// who is an admin; a plain admin cannot change anyone's role.
 //
 // Run it where the backend runs, with the same .env — it reads
 // MONGODB_URI from the environment. Roles live in MongoDB, so this
@@ -19,8 +25,18 @@ async function main() {
   const args = process.argv.slice(2);
   const email = args.find((a) => !a.startsWith("--"));
   const revoke = args.includes("--revoke");
+  const superAdmin = args.includes("--super");
   if (!email) {
-    console.error("Usage: npm run make-admin -- <email> [--revoke]");
+    console.error(
+      "Usage: npm run make-admin -- <email> [--super] [--revoke]"
+    );
+    process.exitCode = 2;
+    return;
+  }
+  if (revoke && superAdmin) {
+    console.error(
+      "Use either --super or --revoke, not both — --super promotes to super admin, --revoke demotes to customer."
+    );
     process.exitCode = 2;
     return;
   }
@@ -51,9 +67,25 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  if (revoke && customer.role === "super_admin") {
+    const supers = await CustomerModel.countDocuments({
+      role: "super_admin",
+    });
+    if (supers <= 1) {
+      console.error(
+        "Cannot remove the last super admin — make another user super admin first."
+      );
+      await mongoose.disconnect();
+      process.exitCode = 1;
+      return;
+    }
+  }
   if (revoke && customer.role === "admin") {
     const admins = await CustomerModel.countDocuments({ role: "admin" });
-    if (admins <= 1) {
+    const supers = await CustomerModel.countDocuments({
+      role: "super_admin",
+    });
+    if (admins <= 1 && supers === 0) {
       console.error(
         "Cannot remove the last admin — make another user admin first."
       );
@@ -62,11 +94,19 @@ async function main() {
       return;
     }
   }
-  customer.role = revoke ? "customer" : "admin";
+  customer.role = revoke
+    ? "customer"
+    : superAdmin
+      ? "super_admin"
+      : "admin";
   await customer.save();
   if (revoke) {
     console.log(
       `${customer.name} (${customer.email}) is no longer an admin.`
+    );
+  } else if (superAdmin) {
+    console.log(
+      `${customer.name} (${customer.email}) is now a super admin — sign in normally on the storefront to reach /admin. Only a super admin can add or remove admins.`
     );
   } else {
     console.log(

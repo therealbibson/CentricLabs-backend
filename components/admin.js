@@ -50,6 +50,13 @@ async function getCustomers() {
       // Needed by the Customers page's Make admin / Remove admin
       // buttons; guests have no account, so no id or role.
       role: c.role ?? "customer",
+      // Verified status for the Customers page. Legacy accounts
+      // (no emailVerified field) count as verified — same rule as
+      // login (see publicCustomer in components/customers.js).
+      emailVerified: c.emailVerified ?? true,
+      // Joined date, for the Customers page sort. Guests have none —
+      // the page falls back to lastSeen for them.
+      createdAt: c.createdAt,
       orders: 0,
       totalSpent: 0,
       quotes: 0,

@@ -16,10 +16,10 @@
  *   (customerId); guests have nowhere to show it, so they get email
  *   only — recording a notification nobody can ever read would just
  *   pile up.
- * - Admin: every user with role "admin" in the database (see
- *   getAdminCustomers in components/customers.js) — in-app on the admin
- *   feed, plus an email to each admin's account email — AND the store
- *   email (STORE_EMAIL, default centurytech.it@gmail.com; see
+ * - Admin: every user with role "admin" or "super_admin" in the database
+ *   (see getAdminCustomers in components/customers.js) — in-app on the
+ *   admin feed, plus an email to each admin's account email — AND the
+ *   store email (STORE_EMAIL, default centurytech.it@gmail.com; see
  *   storeEmail in components/email.js). The store email gets every
  *   admin-side mail regardless of the admins, even when nobody is an
  *   admin yet; an address is mailed once even if it is both an admin
