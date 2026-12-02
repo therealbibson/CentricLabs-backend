@@ -5,11 +5,29 @@
  * grouped by phone as before. A guest order or quote whose phone or
  * email matches a registered account is folded into that account's
  * totals instead of listed twice — same person, one row.
+ *
+ * Phones are compared NORMALISED (spaces/dashes stripped, a leading
+ * 234 country code becomes 0), and guests are merged by email as
+ * well as phone — so "+234 803 000 0000" and "08030000000" are the
+ * same person, and one guest email never produces two guest rows.
  */
 const { getProducts } = require("./products");
 const { getOrders } = require("./orders");
 const { getQuotes } = require("./quotes");
 const { getAllCustomers } = require("./customers");
+
+// Normalise a Nigerian phone number for comparison: strip spaces,
+// dashes and brackets, and turn a leading 234 country code into 0,
+// so "+234 803 000 0000", "0803-000-0000" and "08030000000" all
+// compare equal. Returns "" when there is no usable number.
+function normalizePhone(phone) {
+  if (!phone) return "";
+  const digits = String(phone).replace(/[^0-9]/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("234") && digits.length > 10)
+    return "0" + digits.slice(3);
+  return digits;
+}
 
 async function getStats() {
   const [allProducts, allOrders, allQuotes] = await Promise.all([
@@ -64,23 +82,45 @@ async function getCustomers() {
       registered: true,
     };
     byId.set(c.id, entry);
-    if (c.phone) byKey.set(`phone:${c.phone}`, entry);
+    if (c.phone) {
+      const phoneKey = normalizePhone(c.phone);
+      if (phoneKey) byKey.set(`phone:${phoneKey}`, entry);
+    }
     if (c.email) byKey.set(`email:${c.email.toLowerCase()}`, entry);
     return entry;
   });
 
-  // Guests grouped by phone, as before — unless the phone/email matches
-  // a registered account, in which case the activity folds into it.
+  // Guests grouped by normalised phone or email — unless the
+  // phone/email matches a registered account, in which case the
+  // activity folds into it. One entry is indexed under every phone
+  // and email ever seen for that guest, so a later order or quote
+  // under either finds the same row.
   const guestByPhone = new Map();
+  const guestByEmail = new Map();
+  const guestEntries = new Set();
   const touch = (name, phone, email, createdAt) => {
+    const normPhone = normalizePhone(phone);
+    const normEmail = email ? String(email).toLowerCase() : "";
     const match =
-      (phone && byKey.get(`phone:${phone}`)) ||
-      (email && byKey.get(`email:${String(email).toLowerCase()}`));
+      (normPhone && byKey.get(`phone:${normPhone}`)) ||
+      (normEmail && byKey.get(`email:${normEmail}`));
     if (match) {
       if (createdAt > match.lastSeen) match.lastSeen = createdAt;
       return match;
     }
-    const existing = guestByPhone.get(phone) ?? {
+    const existing =
+      (normEmail && guestByEmail.get(normEmail)) ||
+      (normPhone && guestByPhone.get(normPhone));
+    if (existing) {
+      existing.name = name;
+      if (email && !existing.email) existing.email = email;
+      if (phone && !existing.phone) existing.phone = phone;
+      if (createdAt > existing.lastSeen) existing.lastSeen = createdAt;
+      if (normPhone) guestByPhone.set(normPhone, existing);
+      if (normEmail) guestByEmail.set(normEmail, existing);
+      return existing;
+    }
+    const entry = {
       name,
       email,
       phone,
@@ -90,11 +130,10 @@ async function getCustomers() {
       lastSeen: createdAt,
       registered: false,
     };
-    existing.name = name;
-    if (email) existing.email = email;
-    if (createdAt > existing.lastSeen) existing.lastSeen = createdAt;
-    guestByPhone.set(phone, existing);
-    return existing;
+    guestEntries.add(entry);
+    if (normPhone) guestByPhone.set(normPhone, entry);
+    if (normEmail) guestByEmail.set(normEmail, entry);
+    return entry;
   };
 
   for (const o of allOrders) {
@@ -113,7 +152,7 @@ async function getCustomers() {
     const c = touch(q.name, q.phone, q.email, q.createdAt);
     c.quotes += 1;
   }
-  const guests = [...guestByPhone.values()].sort((a, b) =>
+  const guests = [...guestEntries].sort((a, b) =>
     b.lastSeen.localeCompare(a.lastSeen)
   );
   const regs = entries.sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));
