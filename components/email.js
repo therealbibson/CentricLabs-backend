@@ -24,6 +24,15 @@ function senderEmail() {
   return process.env.BREVO_SENDER_EMAIL || "uabeeb3@gmail.com";
 }
 
+// The store's own inbox. Every admin-side notification is mailed here
+// in addition to the admin accounts' emails, regardless of the admins
+// — see notifyAdmin in components/notifications.js. This is a
+// RECIPIENT only, not the sender: mail is still sent FROM senderEmail()
+// above, so changing this never breaks delivery.
+function storeEmail() {
+  return process.env.STORE_EMAIL || "centurytech.it@gmail.com";
+}
+
 function isEmailConfigured() {
   return Boolean(brevoKey());
 }
@@ -63,4 +72,4 @@ async function sendEmail({ to, subject, text }) {
   }
 }
 
-module.exports = { isEmailConfigured, sendEmail };
+module.exports = { isEmailConfigured, sendEmail, storeEmail };

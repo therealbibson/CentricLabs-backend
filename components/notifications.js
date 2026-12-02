@@ -18,9 +18,12 @@
  *   pile up.
  * - Admin: every user with role "admin" in the database (see
  *   getAdminCustomers in components/customers.js) — in-app on the admin
- *   feed, plus an email to each admin's account email. If nobody is an
- *   admin yet, the in-app record still lands and the missing mail is
- *   logged, never thrown.
+ *   feed, plus an email to each admin's account email — AND the store
+ *   email (STORE_EMAIL, default centurytech.it@gmail.com; see
+ *   storeEmail in components/email.js). The store email gets every
+ *   admin-side mail regardless of the admins, even when nobody is an
+ *   admin yet; an address is mailed once even if it is both an admin
+ *   account and the store email.
  */
 const { isDbConnected } = require("../config/db");
 const NotificationModel = require("../models/Notification");
@@ -29,7 +32,7 @@ const { store, newId } = require("../utils/store");
 // The Brevo sender lives in components/email.js (one sender for the
 // whole store) — imported here and re-exported so existing importers
 // (routes/auth.js, routes/config.js) do not change.
-const { isEmailConfigured, sendEmail } = require("./email");
+const { isEmailConfigured, sendEmail, storeEmail } = require("./email");
 
 function toNotification(d) {
   return {
@@ -139,8 +142,12 @@ function buyerEmail(order) {
 }
 
 // Admin side of an event: one in-app record on the admin feed, plus an
-// email to EVERY admin user's account email. No admin users yet → the
-// record still lands and the missing mail is logged, never thrown.
+// email to EVERY admin user's account email AND to the store email.
+// The store email gets every admin-side mail regardless of the admins
+// — even when nobody is an admin yet — and an address is mailed once
+// even if it is both an admin account and the store email. Email still
+// never breaks the request: sendEmail skips silently when Brevo is not
+// configured and logs failures instead of throwing.
 async function notifyAdmin({ type, title, message, orderId }) {
   await recordNotification({
     audience: "admin",
@@ -150,14 +157,15 @@ async function notifyAdmin({ type, title, message, orderId }) {
     orderId,
   });
   const admins = await getAdminCustomers();
-  const emails = admins.map((a) => a.email).filter(Boolean);
-  if (emails.length === 0) {
-    // eslint-disable-next-line no-console
-    console.error(
-      "No admin users — admin email skipped. Promote one with: npm run make-admin -- you@example.com"
-    );
-    return;
-  }
+  const seen = new Set();
+  const emails = [...admins.map((a) => a.email), storeEmail()]
+    .filter(Boolean)
+    .filter((email) => {
+      const key = email.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   for (const email of emails) {
     await sendEmail({ to: email, subject: title, text: message });
   }
