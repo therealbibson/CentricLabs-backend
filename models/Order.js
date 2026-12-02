@@ -19,6 +19,16 @@ const OrderSchema = new mongoose.Schema(
     ],
     total: { type: Number, required: true },
     paymentMethod: { type: String, required: true, default: "Pay on delivery" },
+    // "unpaid" until a provider confirms the money (or the admin records
+    // it); "paid" only ever set after a successful provider verification.
+    paymentStatus: {
+      type: String,
+      required: true,
+      enum: ["unpaid", "paid"],
+      default: "unpaid",
+    },
+    // Paystack reference / Flutterwave tx_ref for online payments.
+    paymentReference: { type: String },
     status: {
       type: String,
       required: true,

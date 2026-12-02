@@ -10,12 +10,13 @@ const ordersRouter = require("./routes/orders");
 const quotesRouter = require("./routes/quotes");
 const servicesRouter = require("./routes/services");
 const adminRouter = require("./routes/admin");
+const paymentsRouter = require("./routes/payments");
 
 const app = express();
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
 
 app.use(cors({ origin: true }));
-app.use(express.json());
+app.use(express.json({ limit: "2mb" }));
 
 // Health
 app.get("/health", async (req, res, next) => {
@@ -37,6 +38,7 @@ app.use("/api/products", productsRouter);
 app.use("/api/orders", ordersRouter);
 app.use("/api/quotes", quotesRouter);
 app.use("/api/admin", adminRouter);
+app.use("/api/payments", paymentsRouter);
 app.use("/api", servicesRouter); // GET /api/categories, GET /api/services
 
 // 404 for anything else
