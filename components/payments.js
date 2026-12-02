@@ -127,7 +127,7 @@ async function providerFetch(providerName, url, init) {
 
 // ---------------- Paystack ----------------
 
-async function initializePaystack(body) {
+async function initializePaystack(body, customerId) {
   const { customer, items } = validateCheckoutBody(body);
   requireEmail(customer);
   const reference = newReference();
@@ -137,6 +137,7 @@ async function initializePaystack(body) {
     items,
     paymentMethod: "Paystack (online)",
     paymentReference: reference,
+    customerId,
   });
   const res = await providerFetch(
     "Paystack",
@@ -212,7 +213,7 @@ async function verifyPaystack(reference) {
 
 // ---------------- Flutterwave ----------------
 
-async function initializeFlutterwave(body) {
+async function initializeFlutterwave(body, customerId) {
   const { customer, items } = validateCheckoutBody(body);
   requireEmail(customer);
   const reference = newReference();
@@ -221,6 +222,7 @@ async function initializeFlutterwave(body) {
     items,
     paymentMethod: "Flutterwave (online)",
     paymentReference: reference,
+    customerId,
   });
   const res = await providerFetch(
     "Flutterwave",

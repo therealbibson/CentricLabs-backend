@@ -15,6 +15,7 @@ const store = {
   products: sampleProducts.map((p) => ({ ...p })),
   orders: [],
   quotes: [],
+  customers: [],
 };
 
 function newId(prefix) {

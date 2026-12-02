@@ -29,6 +29,9 @@ const OrderSchema = new mongoose.Schema(
     },
     // Paystack reference / Flutterwave tx_ref for online payments.
     paymentReference: { type: String },
+    // Registered customer who placed the order (customer accounts).
+    // Guest orders have no customerId.
+    customerId: { type: String },
     status: {
       type: String,
       required: true,

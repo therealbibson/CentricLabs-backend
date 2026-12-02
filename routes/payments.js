@@ -1,5 +1,6 @@
 const express = require("express");
 const { asyncHandler } = require("../middlewares/errorHandler");
+const { optionalCustomer } = require("../middlewares/customerAuth");
 const payments = require("../components/payments");
 
 const router = express.Router();
@@ -44,8 +45,11 @@ function flutterwaveGuard(req, res, next) {
 router.post(
   "/paystack/initialize",
   paystackGuard,
+  optionalCustomer,
   asyncHandler(async (req, res) => {
-    await run(res, () => payments.initializePaystack(req.body));
+    await run(res, () =>
+      payments.initializePaystack(req.body, req.customer?.id)
+    );
   })
 );
 
@@ -60,8 +64,11 @@ router.post(
 router.post(
   "/flutterwave/initialize",
   flutterwaveGuard,
+  optionalCustomer,
   asyncHandler(async (req, res) => {
-    await run(res, () => payments.initializeFlutterwave(req.body));
+    await run(res, () =>
+      payments.initializeFlutterwave(req.body, req.customer?.id)
+    );
   })
 );
 

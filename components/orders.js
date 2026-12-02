@@ -25,6 +25,7 @@ function toOrder(d) {
     paymentMethod: d.paymentMethod,
     paymentStatus: d.paymentStatus ?? "unpaid",
     paymentReference: d.paymentReference,
+    customerId: d.customerId,
     status: d.status,
     createdAt: d.createdAt.toISOString(),
   };
@@ -38,7 +39,7 @@ async function getOrders() {
   return [...store.orders].reverse();
 }
 
-async function createOrder({ customer, items, paymentMethod }) {
+async function createOrder({ customer, items, paymentMethod, customerId }) {
   const total = items.reduce(
     (sum, it) => sum + Number(it.price || 0) * Number(it.qty || 1),
     0
@@ -61,6 +62,7 @@ async function createOrder({ customer, items, paymentMethod }) {
     paymentMethod: paymentMethod ? String(paymentMethod) : "Pay on delivery",
     paymentStatus: "unpaid",
     paymentReference: undefined,
+    customerId: customerId ? String(customerId) : undefined,
     status: "pending",
     createdAt: new Date().toISOString(),
   };
@@ -72,6 +74,7 @@ async function createOrder({ customer, items, paymentMethod }) {
       total: order.total,
       paymentMethod: order.paymentMethod,
       paymentStatus: order.paymentStatus,
+      customerId: order.customerId,
       status: order.status,
     });
   } else {
@@ -85,7 +88,7 @@ async function createOrder({ customer, items, paymentMethod }) {
 // prices are looked up here, so a tampered checkout can never change what
 // is actually charged. Throws an Error with a `status` of 400 for a bad
 // cart (unknown product id, bad quantity).
-async function createOnlineOrder({ customer, items, paymentMethod, paymentReference }) {
+async function createOnlineOrder({ customer, items, paymentMethod, paymentReference, customerId }) {
   const { getProductById } = require("./products");
   const pricedItems = [];
   for (const it of items) {
@@ -124,6 +127,7 @@ async function createOnlineOrder({ customer, items, paymentMethod, paymentRefere
     paymentMethod: String(paymentMethod),
     paymentStatus: "unpaid",
     paymentReference: String(paymentReference),
+    customerId: customerId ? String(customerId) : undefined,
     status: "pending",
     createdAt: new Date().toISOString(),
   };
@@ -136,6 +140,7 @@ async function createOnlineOrder({ customer, items, paymentMethod, paymentRefere
       paymentMethod: order.paymentMethod,
       paymentStatus: order.paymentStatus,
       paymentReference: order.paymentReference,
+      customerId: order.customerId,
       status: order.status,
     });
   } else {

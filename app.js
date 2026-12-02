@@ -11,6 +11,7 @@ const quotesRouter = require("./routes/quotes");
 const servicesRouter = require("./routes/services");
 const adminRouter = require("./routes/admin");
 const paymentsRouter = require("./routes/payments");
+const authRouter = require("./routes/auth");
 
 const app = express();
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
@@ -39,6 +40,7 @@ app.use("/api/orders", ordersRouter);
 app.use("/api/quotes", quotesRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/payments", paymentsRouter);
+app.use("/api/auth", authRouter);
 app.use("/api", servicesRouter); // GET /api/categories, GET /api/services
 
 // 404 for anything else

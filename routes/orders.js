@@ -1,6 +1,7 @@
 const express = require("express");
 const { asyncHandler } = require("../middlewares/errorHandler");
 const { requireAdmin } = require("../middlewares/adminAuth");
+const { optionalCustomer } = require("../middlewares/customerAuth");
 const {
   ORDER_STATUSES,
   getOrders,
@@ -12,6 +13,7 @@ const router = express.Router();
 
 router.post(
   "/",
+  optionalCustomer,
   asyncHandler(async (req, res) => {
     const { customer, items, paymentMethod } = req.body ?? {};
     if (
@@ -27,7 +29,19 @@ router.post(
       });
       return;
     }
-    const order = await createOrder({ customer, items, paymentMethod });
+    // A signed-in customer placing an order: link it to their account
+    // and use their account email when the form omits one. Guests are
+    // untouched — no token, no customerId, exactly as before.
+    const orderCustomer = { ...customer };
+    if (req.customer && !orderCustomer.email) {
+      orderCustomer.email = req.customer.email;
+    }
+    const order = await createOrder({
+      customer: orderCustomer,
+      items,
+      paymentMethod,
+      customerId: req.customer?.id,
+    });
     res.status(201).json(order);
   })
 );
