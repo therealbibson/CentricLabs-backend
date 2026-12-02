@@ -17,6 +17,20 @@ const CustomerSchema = new mongoose.Schema(
     },
     phone: { type: String, trim: true },
     passwordHash: { type: String, required: true },
+    // Email verification (added after accounts already existed):
+    // false until the signup code is entered. Accounts created before
+    // this field existed have no value and count as verified — see
+    // publicCustomer in components/customers.js.
+    emailVerified: { type: Boolean, default: false },
+    // Set on every password reset. JWTs issued before it are rejected
+    // in the auth middleware, so a reset signs out other sessions.
+    passwordChangedAt: { type: Date },
+    // Bumped on every password reset. The JWT carries the version it
+    // was issued with (pwdVer); a mismatch means the password changed
+    // since the token was issued. This is the precise check — iat only
+    // has second resolution, so a token issued in the same second as
+    // a reset is indistinguishable from a fresh login by time alone.
+    tokenVersion: { type: Number, default: 0 },
     // "customer" by default; "admin" unlocks /admin and admin mail.
     role: {
       type: String,

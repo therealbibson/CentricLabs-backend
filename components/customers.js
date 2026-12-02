@@ -7,12 +7,25 @@
  * never returned in any response, and passwords/hashes/tokens are never
  * logged. If JWT_SECRET is not set, the auth routes refuse with a 503
  * (see routes/auth.js) instead of signing tokens with a fallback.
+ *
+ * Email verification (signup code) and password reset (code + new
+ * password) live here too, using the one-time codes in authCodes.js
+ * and the Brevo templates in authEmails.js. THE signup rule: an
+ * account is verified ONLY when its code is entered and checks out
+ * (verifyEmail) — registration alone never verifies, and no token is
+ * issued until then.
  */
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { isDbConnected } = require("../config/db");
 const CustomerModel = require("../models/Customer");
 const { store, newId } = require("../utils/store");
+const { issueCode, verifyCode } = require("./authCodes");
+const {
+  sendVerificationCodeEmail,
+  sendWelcomeEmail,
+  sendPasswordChangedEmail,
+} = require("./authEmails");
 
 function jwtSecret() {
   return process.env.JWT_SECRET || "";
@@ -31,16 +44,25 @@ function publicCustomer(d) {
     // Fresh from the DB on every request (see getCustomerById), so a
     // role change takes effect without the customer signing in again.
     role: d.role ?? "customer",
+    // THE signup rule: an account is verified ONLY after its email
+    // code is entered and checks out (verifyEmail). Registration alone
+    // never verifies — new accounts are created with emailVerified
+    // false. Accounts created before this field existed have no value
+    // and count as verified, so existing customers (including the
+    // admin) keep signing in without re-verifying.
+    emailVerified: d.emailVerified ?? true,
     createdAt: d.createdAt
       ? new Date(d.createdAt).toISOString()
       : new Date().toISOString(),
   };
 }
 
-function signToken(customerId) {
-  return jwt.sign({ sub: String(customerId) }, jwtSecret(), {
-    expiresIn: "7d",
-  });
+function signToken(customerId, tokenVersion = 0) {
+  return jwt.sign(
+    { sub: String(customerId), pwdVer: tokenVersion },
+    jwtSecret(),
+    { expiresIn: "7d" }
+  );
 }
 
 function badRequest(message) {
@@ -74,6 +96,18 @@ async function findById(id) {
   return store.customers.find((c) => c.id === String(id)) ?? null;
 }
 
+async function updateCustomer(id, patch) {
+  if (isDbConnected()) {
+    return CustomerModel.findByIdAndUpdate(id, patch, {
+      new: true,
+    }).lean();
+  }
+  const stored = store.customers.find((c) => c.id === String(id));
+  if (!stored) return null;
+  Object.assign(stored, patch);
+  return stored;
+}
+
 async function registerCustomer({ name, email, phone, password }) {
   if (!name || !String(name).trim()) {
     throw badRequest("Your name is required.");
@@ -94,6 +128,9 @@ async function registerCustomer({ name, email, phone, password }) {
     phone: phone ? String(phone).trim() : undefined,
     passwordHash,
     role: "customer",
+    // Unverified until the signup code is entered (verifyEmail).
+    // Registration alone never verifies — see the module comment.
+    emailVerified: false,
   };
   let customer;
   if (isDbConnected()) {
@@ -109,7 +146,23 @@ async function registerCustomer({ name, email, phone, password }) {
     store.customers.push(customer);
   }
   const pub = publicCustomer(customer);
-  return { token: signToken(pub.id), customer: pub };
+  // Issue the signup code and email it. A failed send is logged by the
+  // sender, never thrown — the account exists (unverified) and the
+  // code can be re-requested from the verification step.
+  const code = await issueCode(pub.email, "signup");
+  const { sent } = await sendVerificationCodeEmail({
+    to: pub.email,
+    name: pub.name,
+    code,
+  });
+  return {
+    customer: pub,
+    verificationRequired: true,
+    emailSent: sent,
+    message: sent
+      ? `We sent a 6-digit code to ${pub.email} — enter it to verify your account.`
+      : `We could not send the code to ${pub.email} — tap "Resend code" to try again.`,
+  };
 }
 
 async function loginCustomer({ email, password }) {
@@ -122,13 +175,171 @@ async function loginCustomer({ email, password }) {
   if (!customer) throw invalid;
   const ok = await bcrypt.compare(String(password), customer.passwordHash);
   if (!ok) throw invalid;
+  // Unverified accounts cannot sign in. The 403 carries a code so the
+  // frontend shows the verification step instead of a dead error.
+  // Accounts created before verification existed have no value and
+  // count as verified (see publicCustomer).
+  if (customer.emailVerified === false) {
+    const err = new Error(
+      "Your email is not verified yet — check your inbox for the 6-digit code."
+    );
+    err.status = 403;
+    err.code = "EMAIL_NOT_VERIFIED";
+    throw err;
+  }
   const pub = publicCustomer(customer);
-  return { token: signToken(pub.id), customer: pub };
+  return { token: signToken(pub.id, customer.tokenVersion ?? 0), customer: pub };
+}
+
+// Verify a signup code. This is the ONLY place an account becomes
+// verified: a correct, unexpired, unused code for this email. On
+// success the welcome email goes out (best-effort — a failed send is
+// logged, never blocks sign-in) and a JWT is issued in the same step.
+async function verifyEmail({ email, code }) {
+  if (!validateEmail(email) || !code) {
+    throw badRequest("Enter the 6-digit code we sent you.");
+  }
+  const customer = await findByEmail(email);
+  if (!customer) {
+    throw badRequest("No account found for this email.");
+  }
+  if (customer.emailVerified !== false) {
+    // Already verified — sign in rather than erroring on a repeat tap.
+    const pub = publicCustomer(customer);
+    return { token: signToken(pub.id, customer.tokenVersion ?? 0), customer: pub };
+  }
+  await verifyCode(email, "signup", code);
+  const updated = await updateCustomer(customer._id ?? customer.id, {
+    emailVerified: true,
+  });
+  const pub = publicCustomer(updated ?? customer);
+  await sendWelcomeEmail({ to: pub.email, name: pub.name });
+  return { token: signToken(pub.id, customer.tokenVersion ?? 0), customer: pub };
+}
+
+// Send a fresh code. Signup resends need an existing unverified
+// account. Password-reset resends never reveal whether the email
+// exists (same generic answer, no code, when there is no account),
+// and rate-limit errors stay silent there for the same reason.
+async function resendCode({ email, purpose }) {
+  if (!validateEmail(email)) {
+    throw badRequest("Enter a valid email address.");
+  }
+  if (purpose !== "signup" && purpose !== "password-reset") {
+    throw badRequest("Unknown code purpose.");
+  }
+  const customer = await findByEmail(email);
+  if (purpose === "signup") {
+    if (!customer) {
+      throw badRequest("No account found for this email.");
+    }
+    if (customer.emailVerified !== false) {
+      throw badRequest("This email is already verified — sign in.");
+    }
+  }
+  if (!customer) {
+    return {
+      message: "If an account exists with this email, a new code was sent.",
+      emailSent: true,
+    };
+  }
+  let code;
+  try {
+    code = await issueCode(email, purpose);
+  } catch (err) {
+    if (purpose === "password-reset" && err.status === 429) {
+      return {
+        message:
+          "If an account exists with this email, a new code was sent.",
+        emailSent: true,
+      };
+    }
+    throw err;
+  }
+  const { sent } = await sendVerificationCodeEmail({
+    to: customer.email,
+    name: customer.name,
+    code,
+  });
+  return {
+    message: `We sent a new 6-digit code to ${customer.email}.`,
+    emailSent: sent,
+  };
+}
+
+// Start a password reset. The response is IDENTICAL whether or not
+// the email is registered — always the same success message and
+// status — so the endpoint can never be used to probe for accounts.
+// A code is generated and emailed ONLY when the account exists, so
+// only a registered email can ever actually reset its password.
+async function forgotPassword({ email }) {
+  const generic = {
+    message: "If an account exists with this email, a code was sent.",
+  };
+  if (!validateEmail(email)) return generic;
+  const customer = await findByEmail(email);
+  if (!customer) return generic;
+  try {
+    const code = await issueCode(email, "password-reset");
+    await sendVerificationCodeEmail({
+      to: customer.email,
+      name: customer.name,
+      code,
+    });
+  } catch (err) {
+    if (err.status === 429) return generic;
+    throw err;
+  }
+  return generic;
+}
+
+// Finish a password reset. The code is burned by verifyCode; the new
+// password is hashed; passwordChangedAt is stamped and the token
+// version is bumped, so every JWT issued before the reset stops
+// working (see the auth middleware). A correct code proves ownership
+// of the email, so the reset also marks the account verified when it
+// was not already. The "password changed" mail is best-effort —
+// logged, never thrown.
+async function resetPassword({ email, code, newPassword }) {
+  if (!validateEmail(email) || !code) {
+    throw badRequest("Enter the code we sent you.");
+  }
+  if (!newPassword || String(newPassword).length < 8) {
+    throw badRequest("Your new password must be at least 8 characters.");
+  }
+  const customer = await findByEmail(email);
+  if (!customer) {
+    throw badRequest("Invalid code — request a new one and try again.");
+  }
+  await verifyCode(email, "password-reset", code);
+  const passwordHash = await bcrypt.hash(String(newPassword), 10);
+  await updateCustomer(customer._id ?? customer.id, {
+    passwordHash,
+    passwordChangedAt: new Date(),
+    emailVerified: true,
+    // Bump the token version so every JWT issued before this reset
+    // stops working — including one issued in the same second, which
+    // the iat check alone cannot tell apart from a fresh login.
+    tokenVersion: (customer.tokenVersion ?? 0) + 1,
+  });
+  await sendPasswordChangedEmail({
+    to: customer.email,
+    name: customer.name,
+  });
+  return {
+    message: "Your password was changed — sign in with your new password.",
+  };
 }
 
 async function getCustomerById(id) {
   const customer = await findById(id);
   return customer ? publicCustomer(customer) : null;
+}
+
+// Raw record (passwordChangedAt included) — for the auth middleware's
+// JWT check after a password reset. Never returned in an API response.
+async function getCustomerRecord(id) {
+  return findById(id);
 }
 
 // How many admin users exist — the last one can never be demoted, or
@@ -204,7 +415,12 @@ module.exports = {
   signToken,
   registerCustomer,
   loginCustomer,
+  verifyEmail,
+  resendCode,
+  forgotPassword,
+  resetPassword,
   getCustomerById,
+  getCustomerRecord,
   getAllCustomers,
   countAdmins,
   getAdminCustomers,

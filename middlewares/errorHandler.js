@@ -16,13 +16,17 @@ function errorHandler(err, req, res, next) {
   }
   // Route handlers throw Errors with a `status` for expected client
   // failures (bad input 400, wrong credentials 401, not found 404).
-  // Honour it instead of turning every one into a bare 500.
+  // Honour it instead of turning every one into a bare 500. A `code`
+  // on the error (e.g. EMAIL_NOT_VERIFIED) is passed through too, so
+  // the frontend can branch on it instead of parsing the message.
   if (
     typeof err.status === "number" &&
     err.status >= 400 &&
     err.status < 600
   ) {
-    return res.status(err.status).json({ error: err.message });
+    const body = { error: err.message };
+    if (typeof err.code === "string" && err.code) body.code = err.code;
+    return res.status(err.status).json(body);
   }
   console.error(err);
   res.status(500).json({ error: "Something went wrong" });

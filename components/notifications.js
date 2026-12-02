@@ -26,20 +26,10 @@ const { isDbConnected } = require("../config/db");
 const NotificationModel = require("../models/Notification");
 const { getAdminCustomers } = require("./customers");
 const { store, newId } = require("../utils/store");
-
-const BREVO_API = "https://api.brevo.com/v3/smtp/email";
-
-function brevoKey() {
-  return process.env.BREVO_API_KEY || "";
-}
-
-function senderEmail() {
-  return process.env.BREVO_SENDER_EMAIL || "uabeeb3@gmail.com";
-}
-
-function isEmailConfigured() {
-  return Boolean(brevoKey());
-}
+// The Brevo sender lives in components/email.js (one sender for the
+// whole store) — imported here and re-exported so existing importers
+// (routes/auth.js, routes/config.js) do not change.
+const { isEmailConfigured, sendEmail } = require("./email");
 
 function toNotification(d) {
   return {
@@ -117,40 +107,6 @@ async function unreadCount(audience) {
   return store.notifications.filter(
     (n) => n.audience === audience && !n.read
   ).length;
-}
-
-// One email via Brevo. Returns { sent: true } or { sent: false, reason }.
-// Never throws — callers must not fail a checkout over a failed email.
-async function sendEmail({ to, subject, text }) {
-  if (!isEmailConfigured()) {
-    return { sent: false, reason: "Brevo is not configured" };
-  }
-  try {
-    const res = await fetch(BREVO_API, {
-      method: "POST",
-      headers: {
-        "api-key": brevoKey(),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        sender: { email: senderEmail(), name: "CentricLabs" },
-        to: [{ email: to }],
-        subject,
-        textContent: text,
-      }),
-    });
-    if (!res.ok) {
-      const detail = await res.text().catch(() => "");
-      // eslint-disable-next-line no-console
-      console.error(`Brevo email to ${to} failed (${res.status}): ${detail}`);
-      return { sent: false, reason: `Brevo answered ${res.status}` };
-    }
-    return { sent: true };
-  } catch (err) {
-    // eslint-disable-next-line no-console
-    console.error(`Brevo email to ${to} failed: ${err.message}`);
-    return { sent: false, reason: err.message };
-  }
 }
 
 function naira(n) {
