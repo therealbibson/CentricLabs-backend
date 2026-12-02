@@ -4,6 +4,7 @@ const cors = require("cors");
 const express = require("express");
 const { connectDb, isDbConnected } = require("./config/db");
 const { getProducts } = require("./components/products");
+const { cancelStaleUnpaidOnlineOrders } = require("./components/orders");
 const { errorHandler } = require("./middlewares/errorHandler");
 const productsRouter = require("./routes/products");
 const ordersRouter = require("./routes/orders");
@@ -12,6 +13,8 @@ const servicesRouter = require("./routes/services");
 const adminRouter = require("./routes/admin");
 const paymentsRouter = require("./routes/payments");
 const authRouter = require("./routes/auth");
+const configRouter = require("./routes/config");
+const notificationsRouter = require("./routes/notifications");
 
 const app = express();
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
@@ -41,6 +44,8 @@ app.use("/api/quotes", quotesRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/payments", paymentsRouter);
 app.use("/api/auth", authRouter);
+app.use("/api/config", configRouter);
+app.use("/api/notifications", notificationsRouter);
 app.use("/api", servicesRouter); // GET /api/categories, GET /api/services
 
 // 404 for anything else
@@ -53,6 +58,26 @@ app.use(errorHandler);
 // Connect to MongoDB if MONGODB_URI is set; if it fails (or is unset) the
 // server still starts and serves the in-memory sample data.
 connectDb().then(() => {
+  // Sweep abandoned online checkouts: a customer who closes the payment
+  // tab never calls verify, so these pending+unpaid orders would sit in
+  // the admin list forever. Run once at startup and hourly after that.
+  // A failed sweep must never stop the server — it logs and retries
+  // next hour.
+  const sweep = () => {
+    cancelStaleUnpaidOnlineOrders()
+      .then((n) => {
+        if (n > 0) {
+          // eslint-disable-next-line no-console
+          console.log(`Cancelled ${n} stale unpaid online order(s).`);
+        }
+      })
+      .catch((err) => {
+        // eslint-disable-next-line no-console
+        console.error("Stale-order sweep failed:", err.message);
+      });
+  };
+  sweep();
+  setInterval(sweep, 60 * 60 * 1000);
   app.listen(PORT, () => {
     // eslint-disable-next-line no-console
     console.log(`CentricLabs API running on http://localhost:${PORT}`);

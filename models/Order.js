@@ -29,6 +29,12 @@ const OrderSchema = new mongoose.Schema(
     },
     // Paystack reference / Flutterwave tx_ref for online payments.
     paymentReference: { type: String },
+    // Bank transfer: the buyer taps "I have transferred" on the
+    // success screen. The order stays pending/unpaid until the admin
+    // marks it paid — this is only the buyer's claim, with the
+    // reference they typed in (if any).
+    transferClaimedAt: { type: Date },
+    transferReference: { type: String },
     // Registered customer who placed the order (customer accounts).
     // Guest orders have no customerId.
     customerId: { type: String },

@@ -1,28 +1,18 @@
 const express = require("express");
 const multer = require("multer");
 const { asyncHandler } = require("../middlewares/errorHandler");
-const {
-  issueAdminToken,
-  checkAdminPassword,
-  requireAdmin,
-} = require("../middlewares/adminAuth");
+const { requireAdmin } = require("../middlewares/adminAuth");
 const { getStats, getCustomers } = require("../components/admin");
 const { getQuotes } = require("../components/quotes");
+const { getOrderById, markOrderPaid } = require("../components/orders");
+const { setCustomerRole } = require("../components/customers");
+const { notifyMarkedPaid } = require("../components/notifications");
 const {
   isCloudinaryConfigured,
   uploadImageBuffer,
 } = require("../utils/cloudinary");
 
 const router = express.Router();
-
-router.post("/login", (req, res) => {
-  const { password } = req.body ?? {};
-  if (!checkAdminPassword(password)) {
-    res.status(401).json({ error: "Wrong password" });
-    return;
-  }
-  res.json({ token: issueAdminToken() });
-});
 
 router.get(
   "/stats",
@@ -40,11 +30,73 @@ router.get(
   })
 );
 
+// Make a registered customer an admin (or take it away). Only
+// registered accounts can be admins — guests have no account to sign
+// in with. Demoting the last admin is refused (see setCustomerRole).
+router.post(
+  "/customers/:id/make-admin",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const updated = await setCustomerRole(req.params.id, "admin");
+    if (!updated) {
+      res.status(404).json({ error: "Customer not found." });
+      return;
+    }
+    res.json(updated);
+  })
+);
+
+router.post(
+  "/customers/:id/remove-admin",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const updated = await setCustomerRole(req.params.id, "customer");
+    if (!updated) {
+      res.status(404).json({ error: "Customer not found." });
+      return;
+    }
+    res.json(updated);
+  })
+);
+
 router.get(
   "/quotes",
   requireAdmin,
   asyncHandler(async (req, res) => {
     res.json(await getQuotes());
+  })
+);
+
+// Mark an order paid by hand — for bank transfer (money arrived in the
+// account) and pay on delivery (cash collected). Online payments never
+// come through here: only a provider verification marks those paid.
+// The buyer is told their payment is confirmed.
+router.post(
+  "/orders/:id/mark-paid",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const order = await getOrderById(req.params.id);
+    if (!order) {
+      res.status(404).json({ error: "Order not found." });
+      return;
+    }
+    if (order.paymentStatus === "paid") {
+      res.json(order);
+      return;
+    }
+    if (order.status === "cancelled") {
+      res.status(400).json({
+        error: "A cancelled order cannot be marked paid — place a new order instead.",
+      });
+      return;
+    }
+    const paid = await markOrderPaid(req.params.id);
+    if (!paid) {
+      res.status(404).json({ error: "Order not found." });
+      return;
+    }
+    await notifyMarkedPaid(paid);
+    res.json(paid);
   })
 );
 

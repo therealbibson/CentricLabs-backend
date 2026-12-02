@@ -16,6 +16,7 @@ const store = {
   orders: [],
   quotes: [],
   customers: [],
+  notifications: [],
 };
 
 function newId(prefix) {

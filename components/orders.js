@@ -25,10 +25,23 @@ function toOrder(d) {
     paymentMethod: d.paymentMethod,
     paymentStatus: d.paymentStatus ?? "unpaid",
     paymentReference: d.paymentReference,
+    transferClaimedAt: d.transferClaimedAt
+      ? new Date(d.transferClaimedAt).toISOString()
+      : undefined,
+    transferReference: d.transferReference,
     customerId: d.customerId,
     status: d.status,
     createdAt: d.createdAt.toISOString(),
   };
+}
+
+async function getOrderById(id) {
+  if (isDbConnected()) {
+    const doc = await OrderModel.findOne({ orderId: id }).lean();
+    return doc ? toOrder(doc) : null;
+  }
+  const order = store.orders.find((o) => o.id === id);
+  return order ? { ...order } : null;
 }
 
 async function getOrders() {
@@ -199,12 +212,121 @@ async function updateOrderStatus(id, status) {
   return { id: order.id, status: order.status };
 }
 
+// Cancel an order that was never paid for — an abandoned online checkout
+// or a stale unpaid order. Only ever touches a still-pending, still-unpaid
+// order: a paid or already-moving order is never cancelled this way.
+// Returns the updated order, or null when nothing was cancelled (order
+// missing, or already paid / past pending).
+async function cancelOrder(id) {
+  if (isDbConnected()) {
+    const doc = await OrderModel.findOne({ orderId: id }).lean();
+    if (!doc || doc.status !== "pending" || doc.paymentStatus !== "unpaid") {
+      return null;
+    }
+    const updated = await OrderModel.findOneAndUpdate(
+      { orderId: id },
+      { status: "cancelled" },
+      { new: true }
+    ).lean();
+    return updated ? toOrder(updated) : null;
+  }
+  const order = store.orders.find((o) => o.id === id);
+  if (!order || order.status !== "pending" || order.paymentStatus !== "unpaid") {
+    return null;
+  }
+  order.status = "cancelled";
+  return { ...order };
+}
+
+// Sweep for online orders whose customer walked away without paying:
+// Paystack / Flutterwave orders still pending+unpaid after 24 hours.
+// Closing the tab never calls verify, so nothing else would ever clear
+// these — without this the admin list fills with checkouts that were
+// never orders. Returns how many were cancelled.
+async function cancelStaleUnpaidOnlineOrders() {
+  const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  if (isDbConnected()) {
+    const stale = await OrderModel.find({
+      paymentMethod: { $in: ["Paystack (online)", "Flutterwave (online)"] },
+      paymentStatus: "unpaid",
+      status: "pending",
+      createdAt: { $lt: cutoff },
+    })
+      .select("orderId")
+      .lean();
+    if (stale.length === 0) return 0;
+    await OrderModel.updateMany(
+      { orderId: { $in: stale.map((d) => d.orderId) } },
+      { status: "cancelled" }
+    );
+    return stale.length;
+  }
+  let count = 0;
+  for (const order of store.orders) {
+    if (
+      (order.paymentMethod === "Paystack (online)" ||
+        order.paymentMethod === "Flutterwave (online)") &&
+      order.paymentStatus === "unpaid" &&
+      order.status === "pending" &&
+      new Date(order.createdAt) < cutoff
+    ) {
+      order.status = "cancelled";
+      count += 1;
+    }
+  }
+  return count;
+}
+
+// Bank transfer: the buyer taps "I have transferred" on the success
+// screen. Records the claim (when + the reference they typed, if any)
+// on the order. The order itself stays pending+unpaid — only the admin
+// marking it paid (after the money actually arrives) changes that.
+// Returns the updated order, or null when the order cannot take a claim.
+async function claimTransfer(id, { reference } = {}) {
+  if (isDbConnected()) {
+    const doc = await OrderModel.findOne({ orderId: id }).lean();
+    if (
+      !doc ||
+      doc.paymentMethod !== "Bank transfer" ||
+      doc.status !== "pending" ||
+      doc.paymentStatus !== "unpaid"
+    ) {
+      return null;
+    }
+    const updated = await OrderModel.findOneAndUpdate(
+      { orderId: id },
+      {
+        transferClaimedAt: new Date(),
+        transferReference: reference ? String(reference).slice(0, 100) : undefined,
+      },
+      { new: true }
+    ).lean();
+    return updated ? toOrder(updated) : null;
+  }
+  const order = store.orders.find((o) => o.id === id);
+  if (
+    !order ||
+    order.paymentMethod !== "Bank transfer" ||
+    order.status !== "pending" ||
+    order.paymentStatus !== "unpaid"
+  ) {
+    return null;
+  }
+  order.transferClaimedAt = new Date().toISOString();
+  if (reference) order.transferReference = String(reference).slice(0, 100);
+  return { ...order };
+}
+
 module.exports = {
   ORDER_STATUSES,
   getOrders,
+  getOrderById,
   createOrder,
   createOnlineOrder,
   getOrderByReference,
   markOrderPaid,
   updateOrderStatus,
+  cancelOrder,
+  cancelStaleUnpaidOnlineOrders,
+  claimTransfer,
 };

@@ -24,7 +24,7 @@ backend/
   models/                # Mongoose models, one file per model
     Product.js  Service.js  Order.js  Quote.js
   middlewares/
-    adminAuth.js         # admin Bearer-token check
+    adminAuth.js         # admin role check (customer JWT + role "admin")
     errorHandler.js      # async wrapper + final error handler
   components/            # business logic / data access: MongoDB when
                          # connected, otherwise the in-memory store
@@ -63,7 +63,6 @@ cp .env.example .env
 | --- | --- |
 | `MONGODB_URI` | e.g. `mongodb://localhost:27017/centriclabs`. Unset = in-memory mode. |
 | `PORT` | API port, default `4000`. |
-| `ADMIN_PASSWORD` | Password for `POST /api/admin/login`. Demo default `admin123` — **CHANGE ME** before any real deployment. |
 
 Never commit a real `.env` file, and never put real credentials in the repo.
 
@@ -101,7 +100,8 @@ The backend uses Mongoose with models in `models/`: `Product`, `Service`,
 | GET | `/api/orders` | Orders placed since the server started |
 | POST | `/api/quotes` | Request a service quote |
 | GET | `/api/quotes` | Quote requests since the server started |
-| POST | `/api/admin/login` | Admin login — `{ password }` → `{ token }` |
+| POST | `/api/admin/customers/:id/make-admin` | 🔒 Make a registered customer an admin |
+| POST | `/api/admin/customers/:id/remove-admin` | 🔒 Remove admin (never the last admin) |
 | GET | `/api/admin/stats` | 🔒 Dashboard totals + low stock + recent orders |
 | GET | `/api/admin/customers` | 🔒 Customers derived from orders & quotes |
 | GET | `/api/admin/quotes` | 🔒 Quote requests (with status) |
@@ -111,26 +111,35 @@ The backend uses Mongoose with models in `models/`: `Product`, `Service`,
 | PUT | `/api/orders/:id` | 🔒 Update order status |
 | PUT | `/api/quotes/:id` | 🔒 Update quote status |
 
-🔒 = requires `Authorization: Bearer <token>` from `/api/admin/login`.
+🔒 = requires `Authorization: Bearer <customer JWT>` from a signed-in account with role `admin` (see Admin access below).
 
-## Admin login
+## Admin access
+
+There is no separate admin login and no shared admin password.
+Admins are ordinary customer accounts with `role: "admin"` — they sign
+in on the storefront like any customer, and `/admin` opens for them.
+
+To get the first admin, register an account on the storefront, then
+run this where the backend runs (same `.env`, needs `MONGODB_URI`):
 
 ```bash
-curl -X POST http://localhost:4000/api/admin/login \
-  -H "Content-Type: application/json" \
-  -d '{"password":"admin123"}'
-# → { "token": "..." }  (token is random per server start — log in again after a restart)
-
-curl http://localhost:4000/api/admin/stats -H "Authorization: Bearer <token>"
+npm run make-admin -- you@example.com
+# → "… is now an admin — sign in normally on the storefront to reach /admin."
 ```
 
-The password comes from the `ADMIN_PASSWORD` environment variable
-(`.env.example` shows `admin123` as the **demo default for local
-development only — CHANGE ME** before any real deployment). There is no
-separate user registration system yet: customers are derived from the
-orders and quote requests the store already has. Admin CRUD works against
-MongoDB when connected, and against the in-memory sample data when it is
-not — so the demo works with no database running.
+More admins can be made from the dashboard (Customers page) or with
+the same command; remove one with `--revoke`. The last admin can never
+be removed — make someone else admin first. Admin notification mail
+goes to every admin user's account email.
+
+```bash
+curl http://localhost:4000/api/admin/stats -H "Authorization: Bearer <customer JWT>"
+```
+
+Admin CRUD works against MongoDB when connected, and against the
+in-memory sample data when it is not — so the demo works with no
+database running. (Roles need MongoDB: in-memory mode has nowhere to
+keep a role between restarts.)
 
 ### POST /api/orders — body
 

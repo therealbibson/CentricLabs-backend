@@ -5,9 +5,16 @@ const { optionalCustomer } = require("../middlewares/customerAuth");
 const {
   ORDER_STATUSES,
   getOrders,
+  getOrderById,
   createOrder,
   updateOrderStatus,
+  claimTransfer,
 } = require("../components/orders");
+const {
+  notifyOrderPlaced,
+  notifyTransferClaimed,
+  notifyStatusChanged,
+} = require("../components/notifications");
 
 const router = express.Router();
 
@@ -42,12 +49,62 @@ router.post(
       paymentMethod,
       customerId: req.customer?.id,
     });
+    // Tell both sides the order exists — the admin (new order to fulfil)
+    // and the buyer (order received). Email failures never block the
+    // response; notifications swallow them internally.
+    await notifyOrderPlaced(order);
     res.status(201).json(order);
   })
 );
 
+// Bank transfer: the buyer taps "I have transferred" on the success
+// screen. Records the claim on the order (when + the reference they
+// typed, if any) and tells the admin to check the account. The order
+// stays pending+unpaid until the admin marks it paid — this endpoint
+// never marks anything paid by itself.
+router.post(
+  "/:id/claim-transfer",
+  optionalCustomer,
+  asyncHandler(async (req, res) => {
+    const order = await getOrderById(req.params.id);
+    if (!order) {
+      res.status(404).json({ error: "Order not found." });
+      return;
+    }
+    if (order.paymentMethod !== "Bank transfer") {
+      res
+        .status(400)
+        .json({ error: "Only bank-transfer orders take a transfer claim." });
+      return;
+    }
+    // A signed-in buyer may only claim their own order. Guests claim
+    // the order they just placed in this session (no account to check
+    // against); the order id itself is the unguessable reference.
+    if (req.customer && order.customerId && order.customerId !== req.customer.id) {
+      res.status(403).json({ error: "That order is not yours." });
+      return;
+    }
+    const claimed = await claimTransfer(req.params.id, {
+      reference: req.body?.reference,
+    });
+    if (!claimed) {
+      res.status(400).json({
+        error:
+          "This order can no longer take a transfer claim — it may already be paid or cancelled.",
+      });
+      return;
+    }
+    await notifyTransferClaimed(claimed);
+    res.json(claimed);
+  })
+);
+
+// Every order — admin only. The admin dashboard is the only caller;
+// a normal signed-in customer reads their own orders at
+// GET /api/auth/me/orders instead.
 router.get(
   "/",
+  requireAdmin,
   asyncHandler(async (req, res) => {
     res.json(await getOrders());
   })
@@ -70,6 +127,11 @@ router.put(
       res.status(404).json({ error: "Order not found" });
       return;
     }
+    // The buyer is told when their order moves — confirmed, shipped,
+    // delivered (or cancelled). Skipped for the admin's own status
+    // housekeeping on orders with no buyer to reach.
+    const full = await getOrderById(req.params.id);
+    if (full) await notifyStatusChanged(full);
     res.json(updated);
   })
 );

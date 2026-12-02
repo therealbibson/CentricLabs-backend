@@ -28,6 +28,9 @@ function publicCustomer(d) {
     name: d.name,
     email: d.email,
     phone: d.phone,
+    // Fresh from the DB on every request (see getCustomerById), so a
+    // role change takes effect without the customer signing in again.
+    role: d.role ?? "customer",
     createdAt: d.createdAt
       ? new Date(d.createdAt).toISOString()
       : new Date().toISOString(),
@@ -90,6 +93,7 @@ async function registerCustomer({ name, email, phone, password }) {
     email: String(email).trim().toLowerCase(),
     phone: phone ? String(phone).trim() : undefined,
     passwordHash,
+    role: "customer",
   };
   let customer;
   if (isDbConnected()) {
@@ -127,6 +131,62 @@ async function getCustomerById(id) {
   return customer ? publicCustomer(customer) : null;
 }
 
+// How many admin users exist — the last one can never be demoted, or
+// nobody would be left who can reach /admin.
+async function countAdmins() {
+  if (isDbConnected()) {
+    return CustomerModel.countDocuments({ role: "admin" });
+  }
+  return store.customers.filter((c) => (c.role ?? "customer") === "admin")
+    .length;
+}
+
+// Every admin user (for admin mail). In-memory roles only exist while
+// the server runs; the make-admin script needs MongoDB for this reason.
+async function getAdminCustomers() {
+  if (isDbConnected()) {
+    const docs = await CustomerModel.find({ role: "admin" }).lean();
+    return docs.map(publicCustomer);
+  }
+  return store.customers
+    .filter((c) => (c.role ?? "customer") === "admin")
+    .map((c) => publicCustomer({ ...c, _id: undefined }));
+}
+
+// Change a customer's role. Returns the updated public shape, or null
+// when the id does not exist. Demoting the last admin is refused with a
+// 400 — make someone else admin first.
+async function setCustomerRole(id, role) {
+  if (role !== "admin" && role !== "customer") {
+    throw badRequest("role must be 'admin' or 'customer'.");
+  }
+  const customer = await findById(id);
+  if (!customer) return null;
+  if (
+    role === "customer" &&
+    (customer.role ?? "customer") === "admin" &&
+    (await countAdmins()) <= 1
+  ) {
+    const err = new Error(
+      "Cannot remove the last admin — make another user admin first."
+    );
+    err.status = 400;
+    throw err;
+  }
+  if (isDbConnected()) {
+    const updated = await CustomerModel.findByIdAndUpdate(
+      id,
+      { role },
+      { new: true }
+    ).lean();
+    return updated ? publicCustomer(updated) : null;
+  }
+  const stored = store.customers.find((c) => c.id === String(id));
+  if (!stored) return null;
+  stored.role = role;
+  return publicCustomer(stored);
+}
+
 async function getAllCustomers() {
   if (isDbConnected()) {
     const docs = await CustomerModel.find().sort({ createdAt: -1 }).lean();
@@ -146,4 +206,7 @@ module.exports = {
   loginCustomer,
   getCustomerById,
   getAllCustomers,
+  countAdmins,
+  getAdminCustomers,
+  setCustomerRole,
 };

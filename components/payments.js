@@ -20,7 +20,12 @@ const {
   createOnlineOrder,
   getOrderByReference,
   markOrderPaid,
+  cancelOrder,
 } = require("./orders");
+const {
+  notifyPaymentConfirmed,
+  notifyPaymentFailed,
+} = require("./notifications");
 
 const PAYSTACK_BASE = "https://api.paystack.co";
 const FLUTTERWAVE_BASE = "https://api.flutterwave.com";
@@ -191,6 +196,22 @@ async function verifyPaystack(reference) {
   }
   const tx = data.data;
   if (tx.status !== "success") {
+    // Terminal failure (abandoned / failed): the customer walked away
+    // and no money was taken. Cancel the order so it stops sitting in
+    // the admin list and My Account looking like a real order, and tell
+    // both sides. Any other status is not terminal — leave the order
+    // alone (the payment may still be in flight).
+    if (["abandoned", "failed"].includes(tx.status)) {
+      const cancelled = await cancelOrder(order.id);
+      const done = cancelled ?? order;
+      await notifyPaymentFailed(done, tx.status);
+      return {
+        paid: false,
+        cancelled: true,
+        order: done,
+        message: `This payment was ${tx.status} — no money was taken for this order. The order was cancelled; your cart is saved.`,
+      };
+    }
     return {
       paid: false,
       order,
@@ -208,6 +229,7 @@ async function verifyPaystack(reference) {
     };
   }
   const paidOrder = await markOrderPaid(order.id);
+  await notifyPaymentConfirmed(paidOrder);
   return { paid: true, order: paidOrder };
 }
 
@@ -319,6 +341,22 @@ async function verifyFlutterwave({ reference, transaction_id }) {
     };
   }
   if (tx.status !== "successful") {
+    // Terminal failure (cancelled / failed): the customer walked away
+    // and no money was taken. Cancel the order so it stops sitting in
+    // the admin list and My Account looking like a real order, and tell
+    // both sides. Any other status (e.g. pending) is not terminal —
+    // leave the order alone (the payment may still complete).
+    if (["cancelled", "failed"].includes(tx.status)) {
+      const cancelled = await cancelOrder(order.id);
+      const done = cancelled ?? order;
+      await notifyPaymentFailed(done, tx.status);
+      return {
+        paid: false,
+        cancelled: true,
+        order: done,
+        message: `This payment was ${tx.status} — no money was taken for this order. The order was cancelled; your cart is saved.`,
+      };
+    }
     return {
       paid: false,
       order,
@@ -334,6 +372,7 @@ async function verifyFlutterwave({ reference, transaction_id }) {
     };
   }
   const paidOrder = await markOrderPaid(order.id);
+  await notifyPaymentConfirmed(paidOrder);
   return { paid: true, order: paidOrder };
 }
 

@@ -43,9 +43,13 @@ async function getCustomers() {
   const byKey = new Map();
   const entries = registered.map((c) => {
     const entry = {
+      id: c.id,
       name: c.name,
       email: c.email,
       phone: c.phone,
+      // Needed by the Customers page's Make admin / Remove admin
+      // buttons; guests have no account, so no id or role.
+      role: c.role ?? "customer",
       orders: 0,
       totalSpent: 0,
       quotes: 0,
