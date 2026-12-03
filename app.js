@@ -3,6 +3,7 @@ require("dotenv").config();
 const cors = require("cors");
 const express = require("express");
 const { connectDb, isDbConnected } = require("./config/db");
+const { seedMissingSamples } = require("./utils/seedMissing");
 const { getProducts } = require("./components/products");
 const { cancelStaleUnpaidOnlineOrders } = require("./components/orders");
 const { errorHandler } = require("./middlewares/errorHandler");
@@ -57,7 +58,33 @@ app.use(errorHandler);
 
 // Connect to MongoDB if MONGODB_URI is set; if it fails (or is unset) the
 // server still starts and serves the in-memory sample data.
-connectDb().then(() => {
+connectDb().then(async () => {
+  // Fill in any sample products/services missing from the database
+  // (matched by id — existing documents are never touched). The shop
+  // used to show the in-memory samples whenever the products collection
+  // was empty, so the first real product added made the whole sample
+  // catalogue vanish from the shop; seeding the missing samples here,
+  // before the server starts listening, closes that trap for good.
+  // A failure must never stop the server — it logs and the shop keeps
+  // working on whatever the database already has.
+  if (isDbConnected()) {
+    try {
+      const seeded = await seedMissingSamples();
+      if (seeded.productsInserted > 0 || seeded.servicesInserted > 0) {
+        // eslint-disable-next-line no-console
+        console.log(
+          `Seeded ${seeded.productsInserted} missing product(s) and ` +
+            `${seeded.servicesInserted} missing service(s).`
+        );
+      }
+    } catch (err) {
+      // eslint-disable-next-line no-console
+      console.error(
+        "Sample seeding failed (continuing with existing data):",
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
   // Sweep abandoned online checkouts: a customer who closes the payment
   // tab never calls verify, so these pending+unpaid orders would sit in
   // the admin list forever. Run once at startup and hourly after that.
