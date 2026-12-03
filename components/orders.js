@@ -252,19 +252,34 @@ async function cancelOrder(id) {
   return { ...order };
 }
 
-// Sweep for online orders whose customer walked away without paying:
-// Paystack / Flutterwave orders still pending+unpaid after 24 hours.
-// Closing the tab never calls verify, so nothing else would ever clear
-// these — without this the admin list fills with checkouts that were
-// never orders. Returns how many were cancelled.
-async function cancelStaleUnpaidOnlineOrders() {
+// Sweep for checkouts that were never orders: online orders whose
+// customer walked away without paying (Paystack / Flutterwave still
+// pending+unpaid after 24 hours — closing the tab never calls verify,
+// so nothing else would ever clear these), and bank-transfer orders
+// whose transfer was never claimed in 24 hours (the order is only
+// submitted when the buyer taps "I have transferred"). A claimed
+// transfer is never swept — the money may be on its way and the admin
+// just has not marked it paid yet. Without this the admin list fills
+// with checkouts that were never orders. Returns how many were
+// cancelled.
+async function cancelStaleUnpaidOrders() {
   const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const isStale = (o) =>
+    o.paymentStatus === "unpaid" &&
+    o.status === "pending" &&
+    new Date(o.createdAt) < cutoff &&
+    ((o.paymentMethod === "Paystack (online)" ||
+      o.paymentMethod === "Flutterwave (online)") ||
+      (o.paymentMethod === "Bank transfer" && !o.transferClaimedAt));
   if (isDbConnected()) {
     const stale = await OrderModel.find({
-      paymentMethod: { $in: ["Paystack (online)", "Flutterwave (online)"] },
       paymentStatus: "unpaid",
       status: "pending",
       createdAt: { $lt: cutoff },
+      $or: [
+        { paymentMethod: { $in: ["Paystack (online)", "Flutterwave (online)"] } },
+        { paymentMethod: "Bank transfer", transferClaimedAt: { $exists: false } },
+      ],
     })
       .select("orderId")
       .lean();
@@ -277,13 +292,7 @@ async function cancelStaleUnpaidOnlineOrders() {
   }
   let count = 0;
   for (const order of store.orders) {
-    if (
-      (order.paymentMethod === "Paystack (online)" ||
-        order.paymentMethod === "Flutterwave (online)") &&
-      order.paymentStatus === "unpaid" &&
-      order.status === "pending" &&
-      new Date(order.createdAt) < cutoff
-    ) {
+    if (isStale(order)) {
       order.status = "cancelled";
       count += 1;
     }
@@ -343,6 +352,6 @@ module.exports = {
   markOrderPaid,
   updateOrderStatus,
   cancelOrder,
-  cancelStaleUnpaidOnlineOrders,
+  cancelStaleUnpaidOrders,
   claimTransfer,
 };

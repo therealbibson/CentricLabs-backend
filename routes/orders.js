@@ -50,9 +50,15 @@ router.post(
       customerId: req.customer?.id,
     });
     // Tell both sides the order exists — the admin (new order to fulfil)
-    // and the buyer (order received). Email failures never block the
-    // response; notifications swallow them internally.
-    await notifyOrderPlaced(order);
+    // and the buyer (order received). Except bank transfer: that order
+    // is only submitted once the buyer claims the transfer, so nothing
+    // is sent here — it sits in the admin list as an unpaid draft until
+    // the claim, whose "transfer claimed" notification is the moment it
+    // becomes a real order. Email failures never block the response;
+    // notifications swallow them internally.
+    if (order.paymentMethod !== "Bank transfer") {
+      await notifyOrderPlaced(order);
+    }
     res.status(201).json(order);
   })
 );

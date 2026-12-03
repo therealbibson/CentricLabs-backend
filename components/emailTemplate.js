@@ -53,13 +53,6 @@ function adminOrdersUrl() {
   return url ? `${url}/admin/orders` : null;
 }
 
-// The page where a bank-transfer buyer completes their payment —
-// account details, narration and the "I have transferred" step.
-function transferUrl(orderId) {
-  const url = storeUrl();
-  return url ? `${url}/checkout/bank-transfer?order=${orderId}` : null;
-}
-
 function para(text) {
   return (
     `<p style="margin:0 0 12px 0;font-family:${FONT};` +
@@ -152,7 +145,6 @@ module.exports = {
   storeUrl,
   accountUrl,
   adminOrdersUrl,
-  transferUrl,
   para,
   codeBlock,
   detailsTable,

@@ -5,7 +5,7 @@ const express = require("express");
 const { connectDb, isDbConnected } = require("./config/db");
 const { seedMissingSamples } = require("./utils/seedMissing");
 const { getProducts } = require("./components/products");
-const { cancelStaleUnpaidOnlineOrders } = require("./components/orders");
+const { cancelStaleUnpaidOrders } = require("./components/orders");
 const { errorHandler } = require("./middlewares/errorHandler");
 const productsRouter = require("./routes/products");
 const ordersRouter = require("./routes/orders");
@@ -91,11 +91,11 @@ connectDb().then(async () => {
   // A failed sweep must never stop the server — it logs and retries
   // next hour.
   const sweep = () => {
-    cancelStaleUnpaidOnlineOrders()
+    cancelStaleUnpaidOrders()
       .then((n) => {
         if (n > 0) {
           // eslint-disable-next-line no-console
-          console.log(`Cancelled ${n} stale unpaid online order(s).`);
+          console.log(`Cancelled ${n} stale unpaid order(s).`);
         }
       })
       .catch((err) => {
