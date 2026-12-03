@@ -17,6 +17,7 @@ function toProduct(p) {
     description: p.description,
     stock: p.stock,
     badge: p.badge,
+    hero: p.hero ?? false,
     image: p.image,
   };
 }
@@ -74,6 +75,8 @@ async function createProduct(data) {
     description: String(data.description),
     stock: Number(data.stock),
     badge: data.badge ? String(data.badge) : undefined,
+    // Never taken from the client — a new product is never the hero.
+    hero: false,
     image: String(data.image),
   };
   if (isDbConnected()) {
@@ -98,6 +101,7 @@ async function updateProduct(id, updates) {
     "description",
     "stock",
     "badge",
+    "hero",
     "image",
   ];
   const patch = {};
@@ -112,15 +116,30 @@ async function updateProduct(id, updates) {
         : Number(patch.oldPrice);
   }
   if (patch.stock !== undefined) patch.stock = Number(patch.stock);
+  if (patch.hero !== undefined) patch.hero = Boolean(patch.hero);
 
   if (isDbConnected()) {
     const doc = await ProductModel.findOneAndUpdate({ id }, patch, {
       new: true,
     }).lean();
-    return doc ? toProduct(doc) : null;
+    if (!doc) return null;
+    // At most one hero product: setting one clears the flag on every
+    // other product, so the home page hero never has two candidates.
+    if (patch.hero === true) {
+      await ProductModel.updateMany(
+        { id: { $ne: id } },
+        { $set: { hero: false } }
+      );
+    }
+    return toProduct(doc);
   }
   const product = store.products.find((p) => p.id === id);
   if (!product) return null;
+  if (patch.hero === true) {
+    for (const other of store.products) {
+      if (other.id !== id) other.hero = false;
+    }
+  }
   Object.assign(product, patch);
   return product;
 }

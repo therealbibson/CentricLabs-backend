@@ -12,6 +12,9 @@ const ProductSchema = new mongoose.Schema(
     description: { type: String, required: true },
     stock: { type: Number, required: true, default: 0, min: 0 },
     badge: { type: String },
+    // The single product shown in the home page hero. At most one
+    // product has this set — see updateProduct in components/products.js.
+    hero: { type: Boolean, default: false },
     image: { type: String, required: true },
   },
   { timestamps: true }
