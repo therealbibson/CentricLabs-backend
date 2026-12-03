@@ -175,26 +175,40 @@ async function getOrderByReference(paymentReference) {
 // the same payment twice does not change anything the second time. Only
 // moves a still-pending order to confirmed; a cancelled order stays
 // cancelled (the money would need a refund, not a silent confirmation).
+//
+// Returns { order, alreadyPaid }: `alreadyPaid` is true when the order
+// was already paid before this call, so callers only send the
+// payment-confirmed notification on the actual unpaid -> paid transition
+// — a second verification must not notify twice. The MongoDB update is
+// conditional on the order still being unpaid, so two verifications
+// racing each other still notify only once.
 async function markOrderPaid(id) {
   if (isDbConnected()) {
     const doc = await OrderModel.findOne({ orderId: id }).lean();
-    if (!doc) return null;
-    if (doc.paymentStatus === "paid") return toOrder(doc);
+    if (!doc) return { order: null, alreadyPaid: false };
+    if (doc.paymentStatus === "paid")
+      return { order: toOrder(doc), alreadyPaid: true };
     const update = { paymentStatus: "paid" };
     if (doc.status === "pending") update.status = "confirmed";
     const updated = await OrderModel.findOneAndUpdate(
-      { orderId: id },
+      { orderId: id, paymentStatus: { $ne: "paid" } },
       update,
       { new: true }
     ).lean();
-    return updated ? toOrder(updated) : null;
+    if (!updated) {
+      // Lost a race with another verification that just marked it paid.
+      const again = await OrderModel.findOne({ orderId: id }).lean();
+      return { order: again ? toOrder(again) : null, alreadyPaid: true };
+    }
+    return { order: toOrder(updated), alreadyPaid: false };
   }
   const order = store.orders.find((o) => o.id === id);
-  if (!order) return null;
-  if (order.paymentStatus === "paid") return { ...order };
+  if (!order) return { order: null, alreadyPaid: false };
+  if (order.paymentStatus === "paid")
+    return { order: { ...order }, alreadyPaid: true };
   order.paymentStatus = "paid";
   if (order.status === "pending") order.status = "confirmed";
-  return { ...order };
+  return { order: { ...order }, alreadyPaid: false };
 }
 
 async function updateOrderStatus(id, status) {

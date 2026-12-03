@@ -106,12 +106,12 @@ router.post(
       });
       return;
     }
-    const paid = await markOrderPaid(req.params.id);
+    const { order: paid, alreadyPaid } = await markOrderPaid(req.params.id);
     if (!paid) {
       res.status(404).json({ error: "Order not found." });
       return;
     }
-    await notifyMarkedPaid(paid);
+    if (!alreadyPaid) await notifyMarkedPaid(paid);
     res.json(paid);
   })
 );

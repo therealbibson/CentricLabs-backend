@@ -204,7 +204,10 @@ async function verifyPaystack(reference) {
     if (["abandoned", "failed"].includes(tx.status)) {
       const cancelled = await cancelOrder(order.id);
       const done = cancelled ?? order;
-      await notifyPaymentFailed(done, tx.status);
+      // Notify only if this verification actually cancelled the order —
+      // a second verification of the same failed payment must not
+      // notify twice.
+      if (cancelled) await notifyPaymentFailed(done, tx.status);
       return {
         paid: false,
         cancelled: true,
@@ -228,8 +231,11 @@ async function verifyPaystack(reference) {
         "The amount Paystack reports does not match this order — payment not marked as paid.",
     };
   }
-  const paidOrder = await markOrderPaid(order.id);
-  await notifyPaymentConfirmed(paidOrder);
+  const { order: paidOrder, alreadyPaid } = await markOrderPaid(order.id);
+  // Notify only on the actual unpaid -> paid transition: a second
+  // verification of the same payment (e.g. the customer refreshing the
+  // return page) must not send the notification again.
+  if (!alreadyPaid) await notifyPaymentConfirmed(paidOrder);
   return { paid: true, order: paidOrder };
 }
 
@@ -349,7 +355,10 @@ async function verifyFlutterwave({ reference, transaction_id }) {
     if (["cancelled", "failed"].includes(tx.status)) {
       const cancelled = await cancelOrder(order.id);
       const done = cancelled ?? order;
-      await notifyPaymentFailed(done, tx.status);
+      // Notify only if this verification actually cancelled the order —
+      // a second verification of the same failed payment must not
+      // notify twice.
+      if (cancelled) await notifyPaymentFailed(done, tx.status);
       return {
         paid: false,
         cancelled: true,
@@ -371,8 +380,11 @@ async function verifyFlutterwave({ reference, transaction_id }) {
         "The amount Flutterwave reports does not match this order — payment not marked as paid.",
     };
   }
-  const paidOrder = await markOrderPaid(order.id);
-  await notifyPaymentConfirmed(paidOrder);
+  const { order: paidOrder, alreadyPaid } = await markOrderPaid(order.id);
+  // Notify only on the actual unpaid -> paid transition: a second
+  // verification of the same payment (e.g. the customer refreshing the
+  // return page) must not send the notification again.
+  if (!alreadyPaid) await notifyPaymentConfirmed(paidOrder);
   return { paid: true, order: paidOrder };
 }
 
