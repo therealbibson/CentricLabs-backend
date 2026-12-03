@@ -160,7 +160,17 @@ router.post("/upload-image", requireAdmin, (req, res, next) => {
     }
     uploadImageBuffer(req.file.buffer)
       .then(({ url }) => res.json({ url }))
-      .catch(next);
+      .catch((err) => {
+        // Cloudinary itself rejected the upload (wrong credentials is
+        // the usual cause) — say so plainly instead of letting the
+        // error handler turn it into a bare 500 that hides the cause.
+        // The full error still reaches the server logs.
+        console.error(err);
+        return res.status(502).json({
+          error:
+            "Cloudinary rejected the upload — check CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY and CLOUDINARY_API_SECRET in the backend .env",
+        });
+      });
   });
 });
 
