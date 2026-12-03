@@ -303,7 +303,8 @@ async function claimTransfer(id, { reference } = {}) {
       !doc ||
       doc.paymentMethod !== "Bank transfer" ||
       doc.status !== "pending" ||
-      doc.paymentStatus !== "unpaid"
+      doc.paymentStatus !== "unpaid" ||
+      doc.transferClaimedAt
     ) {
       return null;
     }
@@ -322,7 +323,8 @@ async function claimTransfer(id, { reference } = {}) {
     !order ||
     order.paymentMethod !== "Bank transfer" ||
     order.status !== "pending" ||
-    order.paymentStatus !== "unpaid"
+    order.paymentStatus !== "unpaid" ||
+    order.transferClaimedAt
   ) {
     return null;
   }

@@ -39,6 +39,7 @@ const {
   actionButton,
   accountUrl,
   adminOrdersUrl,
+  transferUrl,
   wrapEmail,
 } = require("./emailTemplate");
 
@@ -217,11 +218,18 @@ async function notifyOrderPlaced(order) {
       bodyText: adminMessage,
     }).html,
   });
+  // Bank transfer: point the buyer at the transfer page — the account
+  // details, the narration and the "I have transferred" step all live
+  // there. The old wording sent them back to "the account shown at
+  // checkout", which is gone once they close that page.
+  const isBankTransfer = order.paymentMethod === "Bank transfer";
+  const transferLink = isBankTransfer ? transferUrl(order.id) : null;
   const buyerMessage =
     `Thanks, ${order.customer.name}. Your order ${order.id} for ${total} ` +
     `is received (${order.paymentMethod}). ` +
-    (order.paymentMethod === "Bank transfer"
-      ? "Transfer the total to the account shown at checkout, using your order reference, and tap \"I have transferred\" so we can confirm it."
+    (isBankTransfer
+      ? "Complete your transfer on the order page — transfer the total to the account shown there, using your order reference as the narration, and tap \"I have transferred\" so we can confirm it." +
+        (transferLink ? ` ${transferLink}` : "")
       : "We will call you to confirm delivery.");
   await notifyBuyer(order, {
     type: "order_placed",
@@ -232,7 +240,9 @@ async function notifyOrderPlaced(order) {
       bodyHtml:
         para(buyerMessage) +
         details +
-        actionButton("View my account", accountUrl()),
+        (transferLink
+          ? actionButton("Complete your transfer", transferLink)
+          : actionButton("View my account", accountUrl())),
       bodyText: buyerMessage,
     }).html,
   });

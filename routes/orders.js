@@ -90,12 +90,35 @@ router.post(
     if (!claimed) {
       res.status(400).json({
         error:
-          "This order can no longer take a transfer claim — it may already be paid or cancelled.",
+          "This order can no longer take a transfer claim — it may already be paid, cancelled, or claimed.",
       });
       return;
     }
     await notifyTransferClaimed(claimed);
     res.json(claimed);
+  })
+);
+
+// One order by its reference — the bank-transfer page loads it so the
+// buyer sees the true total and the transfer steps live there, not on
+// the checkout page. Same ownership rule as the claim endpoint: a
+// signed-in buyer may only fetch their own order; guests fetch by the
+// order id, which is the unguessable reference. (GET /api/orders stays
+// admin-only.)
+router.get(
+  "/:id",
+  optionalCustomer,
+  asyncHandler(async (req, res) => {
+    const order = await getOrderById(req.params.id);
+    if (!order) {
+      res.status(404).json({ error: "Order not found." });
+      return;
+    }
+    if (req.customer && order.customerId && order.customerId !== req.customer.id) {
+      res.status(403).json({ error: "That order is not yours." });
+      return;
+    }
+    res.json(order);
   })
 );
 
