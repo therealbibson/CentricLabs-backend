@@ -35,8 +35,13 @@ async function getStats() {
     getOrders(),
     getQuotes(),
   ]);
+  // Revenue is money actually received: only orders whose payment is
+  // confirmed count. An unpaid order — pay on delivery not yet collected,
+  // an unconfirmed bank transfer, an abandoned online checkout — adds
+  // nothing until it is marked paid, so revenue stays in sync with
+  // payments everywhere it is shown.
   const revenue = allOrders
-    .filter((o) => o.status !== "cancelled")
+    .filter((o) => o.status !== "cancelled" && o.paymentStatus === "paid")
     .reduce((s, o) => s + o.total, 0);
   return {
     totalProducts: allProducts.length,
@@ -146,7 +151,10 @@ async function getCustomers() {
       c.lastSeen = o.createdAt;
     }
     c.orders += 1;
-    if (o.status !== "cancelled") c.totalSpent += o.total;
+    // Total spent is money actually received, same rule as revenue:
+    // only paid orders count.
+    if (o.status !== "cancelled" && o.paymentStatus === "paid")
+      c.totalSpent += o.total;
   }
   for (const q of allQuotes) {
     const c = touch(q.name, q.phone, q.email, q.createdAt);
