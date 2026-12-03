@@ -79,19 +79,30 @@ async function createOrder({ customer, items, paymentMethod, customerId }) {
     status: "pending",
     createdAt: new Date().toISOString(),
   };
-  if (isDbConnected()) {
-    await OrderModel.create({
-      orderId: order.id,
-      customer: order.customer,
-      items: order.items,
-      total: order.total,
-      paymentMethod: order.paymentMethod,
-      paymentStatus: order.paymentStatus,
-      customerId: order.customerId,
-      status: order.status,
-    });
-  } else {
-    store.orders.push(order);
+  // Take the stock now — the order is placed, so the items are no
+  // longer for sale. Refuses the whole order (400) when there is not
+  // enough left. If the order record itself then fails to save, the
+  // stock is put back.
+  const { decrementStock, restoreStock } = require("./products");
+  await decrementStock(order.items);
+  try {
+    if (isDbConnected()) {
+      await OrderModel.create({
+        orderId: order.id,
+        customer: order.customer,
+        items: order.items,
+        total: order.total,
+        paymentMethod: order.paymentMethod,
+        paymentStatus: order.paymentStatus,
+        customerId: order.customerId,
+        status: order.status,
+      });
+    } else {
+      store.orders.push(order);
+    }
+  } catch (err) {
+    await restoreStock(order.items).catch(() => {});
+    throw err;
   }
   return order;
 }
@@ -102,7 +113,7 @@ async function createOrder({ customer, items, paymentMethod, customerId }) {
 // is actually charged. Throws an Error with a `status` of 400 for a bad
 // cart (unknown product id, bad quantity).
 async function createOnlineOrder({ customer, items, paymentMethod, paymentReference, customerId }) {
-  const { getProductById } = require("./products");
+  const { getProductById, decrementStock, restoreStock } = require("./products");
   const pricedItems = [];
   for (const it of items) {
     const product = await getProductById(String(it.id));
@@ -144,20 +155,30 @@ async function createOnlineOrder({ customer, items, paymentMethod, paymentRefere
     status: "pending",
     createdAt: new Date().toISOString(),
   };
-  if (isDbConnected()) {
-    await OrderModel.create({
-      orderId: order.id,
-      customer: order.customer,
-      items: order.items,
-      total: order.total,
-      paymentMethod: order.paymentMethod,
-      paymentStatus: order.paymentStatus,
-      paymentReference: order.paymentReference,
-      customerId: order.customerId,
-      status: order.status,
-    });
-  } else {
-    store.orders.push(order);
+  // Take the stock when the payment starts — the order is placed, so
+  // the items are reserved while the customer is on the provider's
+  // page. If the payment then fails or is abandoned, cancelling the
+  // order puts the stock back (see cancelOrder and the stale sweep).
+  await decrementStock(order.items);
+  try {
+    if (isDbConnected()) {
+      await OrderModel.create({
+        orderId: order.id,
+        customer: order.customer,
+        items: order.items,
+        total: order.total,
+        paymentMethod: order.paymentMethod,
+        paymentStatus: order.paymentStatus,
+        paymentReference: order.paymentReference,
+        customerId: order.customerId,
+        status: order.status,
+      });
+    } else {
+      store.orders.push(order);
+    }
+  } catch (err) {
+    await restoreStock(order.items).catch(() => {});
+    throw err;
   }
   return order;
 }
@@ -213,16 +234,37 @@ async function markOrderPaid(id) {
 
 async function updateOrderStatus(id, status) {
   if (isDbConnected()) {
+    const before = await OrderModel.findOne({ orderId: id }).lean();
+    if (!before) return null;
     const doc = await OrderModel.findOneAndUpdate(
       { orderId: id },
       { status },
       { new: true }
     ).lean();
+    // Cancelling gives the stock back — but only while the order was
+    // still pending or confirmed. Once it has shipped or been delivered
+    // the goods have left the store, so nothing comes back.
+    if (
+      doc &&
+      status === "cancelled" &&
+      (before.status === "pending" || before.status === "confirmed")
+    ) {
+      const { restoreStock } = require("./products");
+      await restoreStock(before.items).catch(() => {});
+    }
     return doc ? { id: doc.orderId, status: doc.status } : null;
   }
   const order = store.orders.find((o) => o.id === id);
   if (!order) return null;
+  const was = order.status;
   order.status = status;
+  if (
+    status === "cancelled" &&
+    (was === "pending" || was === "confirmed")
+  ) {
+    const { restoreStock } = require("./products");
+    await restoreStock(order.items).catch(() => {});
+  }
   return { id: order.id, status: order.status };
 }
 
@@ -232,6 +274,7 @@ async function updateOrderStatus(id, status) {
 // Returns the updated order, or null when nothing was cancelled (order
 // missing, or already paid / past pending).
 async function cancelOrder(id) {
+  const { restoreStock } = require("./products");
   if (isDbConnected()) {
     const doc = await OrderModel.findOne({ orderId: id }).lean();
     if (!doc || doc.status !== "pending" || doc.paymentStatus !== "unpaid") {
@@ -242,6 +285,10 @@ async function cancelOrder(id) {
       { status: "cancelled" },
       { new: true }
     ).lean();
+    if (updated) {
+      // The stock this order was holding goes back on sale.
+      await restoreStock(doc.items).catch(() => {});
+    }
     return updated ? toOrder(updated) : null;
   }
   const order = store.orders.find((o) => o.id === id);
@@ -249,6 +296,7 @@ async function cancelOrder(id) {
     return null;
   }
   order.status = "cancelled";
+  await restoreStock(order.items).catch(() => {});
   return { ...order };
 }
 
@@ -271,6 +319,7 @@ async function cancelStaleUnpaidOrders() {
     ((o.paymentMethod === "Paystack (online)" ||
       o.paymentMethod === "Flutterwave (online)") ||
       (o.paymentMethod === "Bank transfer" && !o.transferClaimedAt));
+  let ids;
   if (isDbConnected()) {
     const stale = await OrderModel.find({
       paymentStatus: "unpaid",
@@ -283,19 +332,14 @@ async function cancelStaleUnpaidOrders() {
     })
       .select("orderId")
       .lean();
-    if (stale.length === 0) return 0;
-    await OrderModel.updateMany(
-      { orderId: { $in: stale.map((d) => d.orderId) } },
-      { status: "cancelled" }
-    );
-    return stale.length;
+    ids = stale.map((d) => d.orderId);
+  } else {
+    ids = store.orders.filter(isStale).map((o) => o.id);
   }
+  // cancelOrder restores the stock each order was holding.
   let count = 0;
-  for (const order of store.orders) {
-    if (isStale(order)) {
-      order.status = "cancelled";
-      count += 1;
-    }
+  for (const id of ids) {
+    if (await cancelOrder(id)) count += 1;
   }
   return count;
 }

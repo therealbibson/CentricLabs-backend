@@ -144,32 +144,39 @@ async function initializePaystack(body, customerId) {
     paymentReference: reference,
     customerId,
   });
-  const res = await providerFetch(
-    "Paystack",
-    `${PAYSTACK_BASE}/transaction/initialize`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${paystackSecret()}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        email: customer.email,
-        amount: order.total * 100, // Paystack takes kobo
-        reference,
-        callback_url: `${frontendUrl()}/checkout?provider=paystack&reference=${reference}`,
-      }),
+  try {
+    const res = await providerFetch(
+      "Paystack",
+      `${PAYSTACK_BASE}/transaction/initialize`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${paystackSecret()}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          email: customer.email,
+          amount: order.total * 100, // Paystack takes kobo
+          reference,
+          callback_url: `${frontendUrl()}/checkout?provider=paystack&reference=${reference}`,
+        }),
+      }
+    );
+    const data = await providerJson(res);
+    if (!res.ok || !data.status || !data.data?.authorization_url) {
+      throw providerRefused("Paystack", "PAYSTACK_SECRET_KEY", data);
     }
-  );
-  const data = await providerJson(res);
-  if (!res.ok || !data.status || !data.data?.authorization_url) {
-    throw providerRefused("Paystack", "PAYSTACK_SECRET_KEY", data);
+    return {
+      authorization_url: data.data.authorization_url,
+      reference,
+      orderId: order.id,
+    };
+  } catch (err) {
+    // The payment never started — cancel the order so its stock is
+    // released and the customer can retry with a fresh order.
+    await cancelOrder(order.id).catch(() => {});
+    throw err;
   }
-  return {
-    authorization_url: data.data.authorization_url,
-    reference,
-    orderId: order.id,
-  };
 }
 
 async function verifyPaystack(reference) {
@@ -252,41 +259,48 @@ async function initializeFlutterwave(body, customerId) {
     paymentReference: reference,
     customerId,
   });
-  const res = await providerFetch(
-    "Flutterwave",
-    `${FLUTTERWAVE_BASE}/v3/payments`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${flutterwaveSecret()}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        tx_ref: reference,
-        amount: order.total,
-        currency: "NGN",
-        redirect_url: `${frontendUrl()}/checkout?provider=flutterwave&reference=${reference}`,
-        customer: {
-          email: customer.email,
-          name: customer.name,
-          phonenumber: customer.phone,
+  try {
+    const res = await providerFetch(
+      "Flutterwave",
+      `${FLUTTERWAVE_BASE}/v3/payments`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${flutterwaveSecret()}`,
+          "Content-Type": "application/json",
         },
-        customizations: {
-          title: "CentricLabs",
-          description: `Payment for order ${order.id}`,
-        },
-      }),
+        body: JSON.stringify({
+          tx_ref: reference,
+          amount: order.total,
+          currency: "NGN",
+          redirect_url: `${frontendUrl()}/checkout?provider=flutterwave&reference=${reference}`,
+          customer: {
+            email: customer.email,
+            name: customer.name,
+            phonenumber: customer.phone,
+          },
+          customizations: {
+            title: "CentricLabs",
+            description: `Payment for order ${order.id}`,
+          },
+        }),
+      }
+    );
+    const data = await providerJson(res);
+    if (!res.ok || data.status !== "success" || !data.data?.link) {
+      throw providerRefused("Flutterwave", "FLUTTERWAVE_SECRET_KEY", data);
     }
-  );
-  const data = await providerJson(res);
-  if (!res.ok || data.status !== "success" || !data.data?.link) {
-    throw providerRefused("Flutterwave", "FLUTTERWAVE_SECRET_KEY", data);
+    return {
+      authorization_url: data.data.link,
+      reference,
+      orderId: order.id,
+    };
+  } catch (err) {
+    // The payment never started — cancel the order so its stock is
+    // released and the customer can retry with a fresh order.
+    await cancelOrder(order.id).catch(() => {});
+    throw err;
   }
-  return {
-    authorization_url: data.data.link,
-    reference,
-    orderId: order.id,
-  };
 }
 
 async function verifyFlutterwave({ reference, transaction_id }) {

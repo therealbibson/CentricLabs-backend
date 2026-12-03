@@ -155,6 +155,88 @@ async function deleteProduct(id) {
   return true;
 }
 
+// Take stock for an order: reduce each product's stock by the ordered
+// quantity, so the shop, the cart and the admin all see the same number.
+// Atomic per product (MongoDB only takes it when enough is left), so two
+// checkouts racing for the last item cannot both win. Throws a 400 Error
+// naming the product when there is not enough left — the whole order is
+// refused, never partially taken. On a failure part-way through, the
+// items already taken are put back.
+async function decrementStock(items) {
+  const taken = [];
+  try {
+    for (const it of items) {
+      const qty = Number(it.qty || 1);
+      const id = String(it.id);
+      if (isDbConnected()) {
+        const doc = await ProductModel.findOneAndUpdate(
+          { id, stock: { $gte: qty } },
+          { $inc: { stock: -qty } },
+          { new: true }
+        ).lean();
+        if (!doc) {
+          const product = await ProductModel.findOne({ id }).lean();
+          const label = product ? product.name : it.name || "This product";
+          const left = product ? product.stock : 0;
+          const err = new Error(
+            product && left > 0
+              ? `Only ${left} left in stock for ${label} — reduce the quantity and try again.`
+              : `${label} is out of stock.`
+          );
+          err.status = 400;
+          throw err;
+        }
+        taken.push({ id, qty });
+      } else {
+        const product = store.products.find((p) => p.id === id);
+        if (!product || product.stock < qty) {
+          const label = product ? product.name : it.name || "This product";
+          const left = product ? product.stock : 0;
+          const err = new Error(
+            product && left > 0
+              ? `Only ${left} left in stock for ${label} — reduce the quantity and try again.`
+              : `${label} is out of stock.`
+          );
+          err.status = 400;
+          throw err;
+        }
+        product.stock -= qty;
+        taken.push({ id, qty });
+      }
+    }
+  } catch (err) {
+    // Put back whatever was already taken, so a refused order never
+    // leaves the stock short.
+    for (const t of taken) {
+      try {
+        await restoreStock([t]);
+      } catch {
+        // Best effort — the original error is the one that matters.
+      }
+    }
+    throw err;
+  }
+}
+
+// Give stock back — when an order is cancelled, so the items can sell
+// again. Best-effort: a product deleted since the order was placed is
+// simply skipped, never an error.
+async function restoreStock(items) {
+  for (const it of items) {
+    const qty = Number(it.qty || 1);
+    const id = String(it.id);
+    if (isDbConnected()) {
+      await ProductModel.findOneAndUpdate(
+        { id },
+        { $inc: { stock: qty } }
+      ).lean();
+    } else {
+      const product = store.products.find((p) => p.id === id);
+      if (product) product.stock += qty;
+    }
+  }
+}
+
 module.exports = {
   toProduct,
   getProducts,
@@ -163,4 +245,6 @@ module.exports = {
   createProduct,
   updateProduct,
   deleteProduct,
+  decrementStock,
+  restoreStock,
 };
