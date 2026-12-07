@@ -268,6 +268,31 @@ async function updateOrderStatus(id, status) {
   return { id: order.id, status: order.status };
 }
 
+// Delete an order outright — for test orders that never happened:
+// no real money, no goods shipped. Removes the record, gives the
+// stock back whatever the order's status (unlike cancelling, which
+// only restores stock from pending/confirmed), and drops the
+// notifications that pointed at it. Admin-only by route. Returns
+// the deleted order, or null when it does not exist.
+async function deleteOrder(id) {
+  const { restoreStock } = require("./products");
+  const { deleteNotificationsForOrder } = require("./notifications");
+  if (isDbConnected()) {
+    const doc = await OrderModel.findOne({ orderId: id }).lean();
+    if (!doc) return null;
+    await OrderModel.deleteOne({ orderId: id });
+    await restoreStock(doc.items).catch(() => {});
+    await deleteNotificationsForOrder(id).catch(() => {});
+    return toOrder(doc);
+  }
+  const index = store.orders.findIndex((o) => o.id === id);
+  if (index === -1) return null;
+  const [order] = store.orders.splice(index, 1);
+  await restoreStock(order.items).catch(() => {});
+  await deleteNotificationsForOrder(id).catch(() => {});
+  return { ...order };
+}
+
 // Cancel an order that was never paid for — an abandoned online checkout
 // or a stale unpaid order. Only ever touches a still-pending, still-unpaid
 // order: a paid or already-moving order is never cancelled this way.
@@ -396,6 +421,7 @@ module.exports = {
   markOrderPaid,
   updateOrderStatus,
   cancelOrder,
+  deleteOrder,
   cancelStaleUnpaidOrders,
   claimTransfer,
 };
