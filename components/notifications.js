@@ -39,6 +39,7 @@ const {
   actionButton,
   accountUrl,
   adminOrdersUrl,
+  adminQuotesUrl,
   wrapEmail,
 } = require("./emailTemplate");
 
@@ -394,6 +395,59 @@ async function notifyTransferClaimed(order) {
   });
 }
 
+// A quote request just came in: the admin gets an in-app notification
+// on the admin feed plus the admin emails (same as a new order), and
+// the buyer gets a receipt by email when they left one. Quotes are
+// public — no account — so there is no in-app notification for the
+// buyer.
+async function notifyQuoteReceived(quote) {
+  const { getServices } = require("./services");
+  const services = await getServices();
+  const service = services.find((s) => s.id === quote.serviceId);
+  const serviceName = service ? service.name : quote.serviceId;
+  const details = detailsTable([
+    ["Quote", quote.id],
+    ["Service", serviceName],
+    ["Name", quote.name],
+    ["Phone", quote.phone],
+    ["Email", quote.email || "—"],
+  ]);
+  const adminMessage =
+    `${quote.name} asked for a quote on ${serviceName} (${quote.phone}` +
+    (quote.email ? `, ${quote.email}` : "") +
+    `). Quote ${quote.id}.`;
+  await notifyAdmin({
+    type: "quote_received",
+    title: `New quote request — ${serviceName}`,
+    message: adminMessage,
+    html: wrapEmail({
+      heading: `New quote request ${quote.id}`,
+      bodyHtml:
+        para(adminMessage) +
+        details +
+        para(`What they need: ${quote.details}`) +
+        actionButton("View quotes", adminQuotesUrl()),
+      bodyText: `${adminMessage} What they need: ${quote.details}`,
+    }).html,
+  });
+  if (quote.email) {
+    const buyerMessage =
+      `Thanks, ${quote.name}. We received your quote request for ` +
+      `${serviceName} (${quote.id}) and will contact you within 1 ` +
+      `business day.`;
+    await sendEmail({
+      to: quote.email,
+      subject: `Quote request received — ${quote.id}`,
+      text: buyerMessage,
+      html: wrapEmail({
+        heading: "Quote request received",
+        bodyHtml: para(buyerMessage) + details,
+        bodyText: buyerMessage,
+      }).html,
+    });
+  }
+}
+
 async function notifyMarkedPaid(order) {
   const total = naira(order.total);
   const message =
@@ -458,6 +512,7 @@ module.exports = {
   notifyPaymentConfirmed,
   notifyPaymentFailed,
   notifyTransferClaimed,
+  notifyQuoteReceived,
   notifyMarkedPaid,
   notifyStatusChanged,
 };

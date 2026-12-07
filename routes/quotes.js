@@ -7,6 +7,7 @@ const {
   createQuote,
   updateQuoteStatus,
 } = require("../components/quotes");
+const { notifyQuoteReceived } = require("../components/notifications");
 
 const router = express.Router();
 
@@ -21,6 +22,10 @@ router.post(
       return;
     }
     const quote = await createQuote({ serviceId, name, phone, email, details });
+    // Tell the admin (in-app + email, same as a new order) and send
+    // the buyer a receipt. Email failures never block the response;
+    // notifications swallow them internally.
+    await notifyQuoteReceived(quote);
     res.status(201).json({
       id: quote.id,
       message:

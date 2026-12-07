@@ -53,6 +53,11 @@ function adminOrdersUrl() {
   return url ? `${url}/admin/orders` : null;
 }
 
+function adminQuotesUrl() {
+  const url = storeUrl();
+  return url ? `${url}/admin/quotes` : null;
+}
+
 function para(text) {
   return (
     `<p style="margin:0 0 12px 0;font-family:${FONT};` +
@@ -145,6 +150,7 @@ module.exports = {
   storeUrl,
   accountUrl,
   adminOrdersUrl,
+  adminQuotesUrl,
   para,
   codeBlock,
   detailsTable,
