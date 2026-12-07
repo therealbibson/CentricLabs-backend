@@ -448,6 +448,24 @@ async function notifyQuoteReceived(quote) {
   }
 }
 
+// Drop every notification that pointed at one order — used when an
+// order is deleted outright, so the bell never links at a record
+// that no longer exists. Returns how many were removed.
+async function deleteNotificationsForOrder(orderId) {
+  if (isDbConnected()) {
+    const result = await NotificationModel.deleteMany({ orderId });
+    return { deleted: result.deletedCount ?? 0 };
+  }
+  let deleted = 0;
+  for (let i = store.notifications.length - 1; i >= 0; i--) {
+    if (store.notifications[i].orderId === orderId) {
+      store.notifications.splice(i, 1);
+      deleted += 1;
+    }
+  }
+  return { deleted };
+}
+
 async function notifyMarkedPaid(order) {
   const total = naira(order.total);
   const message =
@@ -515,4 +533,5 @@ module.exports = {
   notifyQuoteReceived,
   notifyMarkedPaid,
   notifyStatusChanged,
+  deleteNotificationsForOrder,
 };

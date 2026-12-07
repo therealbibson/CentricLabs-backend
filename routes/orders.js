@@ -8,6 +8,7 @@ const {
   getOrderById,
   createOrder,
   updateOrderStatus,
+  deleteOrder,
   claimTransfer,
 } = require("../components/orders");
 const {
@@ -162,6 +163,23 @@ router.put(
     const full = await getOrderById(req.params.id);
     if (full) await notifyStatusChanged(full);
     res.json(updated);
+  })
+);
+
+// Delete an order outright — admin only, for test orders that never
+// happened. Stock comes back and the order's notifications go with
+// it. No buyer email: the order is erased, not cancelled. There is
+// deliberately no button for this in the admin UI.
+router.delete(
+  "/:id",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    const deleted = await deleteOrder(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: "Order not found." });
+      return;
+    }
+    res.json({ deleted: deleted.id });
   })
 );
 
