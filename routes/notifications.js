@@ -4,6 +4,7 @@ const { optionalCustomer } = require("../middlewares/customerAuth");
 const {
   getNotifications,
   markNotificationRead,
+  markAllNotificationsRead,
   unreadCount,
 } = require("../components/notifications");
 
@@ -41,6 +42,14 @@ router.get(
   resolveAudience,
   asyncHandler(async (req, res) => {
     res.json({ unread: await unreadCount(req.audience) });
+  })
+);
+
+router.post(
+  "/read-all",
+  resolveAudience,
+  asyncHandler(async (req, res) => {
+    res.json(await markAllNotificationsRead(req.audience));
   })
 );
 

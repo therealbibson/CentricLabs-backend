@@ -120,6 +120,26 @@ async function unreadCount(audience) {
   ).length;
 }
 
+// Mark every unread notification in one audience as read. Returns how
+// many were marked, so the caller can clear its own unread count.
+async function markAllNotificationsRead(audience) {
+  if (isDbConnected()) {
+    const result = await NotificationModel.updateMany(
+      { audience, read: { $ne: true } },
+      { read: true }
+    );
+    return { read: result.modifiedCount ?? result.nModified ?? 0 };
+  }
+  let count = 0;
+  for (const note of store.notifications) {
+    if (note.audience === audience && !note.read) {
+      note.read = true;
+      count += 1;
+    }
+  }
+  return { read: count };
+}
+
 function naira(n) {
   return `₦${Number(n).toLocaleString("en-NG")}`;
 }
@@ -431,6 +451,7 @@ module.exports = {
   isEmailConfigured,
   getNotifications,
   markNotificationRead,
+  markAllNotificationsRead,
   unreadCount,
   sendEmail,
   notifyOrderPlaced,
