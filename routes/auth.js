@@ -10,6 +10,14 @@ const {
   forgotPassword,
   resetPassword,
   getCustomerById,
+  updateMyProfile,
+  changeMyPassword,
+  getMyAddresses,
+  addMyAddress,
+  updateMyAddress,
+  deleteMyAddress,
+  setDefaultMyAddress,
+  deleteMyAccount,
 } = require("../components/customers");
 const { isEmailConfigured } = require("../components/notifications");
 const { getOrders } = require("../components/orders");
@@ -134,6 +142,102 @@ router.get(
       .filter((o) => o.customerId === req.customer.id)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     res.json(mine);
+  })
+);
+
+// ---- Settings: your own profile, password, addresses, account ----
+
+// Name and phone only — email and role are never taken from the client.
+router.put(
+  "/me",
+  jwtGuard,
+  requireCustomer,
+  asyncHandler(async (req, res) => {
+    const { name, phone } = req.body ?? {};
+    res.json(await updateMyProfile(req.customer.id, { name, phone }));
+  })
+);
+
+// A fresh token comes back (other sessions are signed out) — the
+// frontend stores it so this session keeps working.
+router.post(
+  "/me/change-password",
+  jwtGuard,
+  requireCustomer,
+  asyncHandler(async (req, res) => {
+    const { currentPassword, newPassword } = req.body ?? {};
+    res.json(
+      await changeMyPassword(req.customer.id, {
+        currentPassword,
+        newPassword,
+      })
+    );
+  })
+);
+
+router.get(
+  "/me/addresses",
+  jwtGuard,
+  requireCustomer,
+  asyncHandler(async (req, res) => {
+    res.json(await getMyAddresses(req.customer.id));
+  })
+);
+
+router.post(
+  "/me/addresses",
+  jwtGuard,
+  requireCustomer,
+  asyncHandler(async (req, res) => {
+    const list = await addMyAddress(req.customer.id, req.body ?? {});
+    res.status(201).json(list);
+  })
+);
+
+router.put(
+  "/me/addresses/:addressId",
+  jwtGuard,
+  requireCustomer,
+  asyncHandler(async (req, res) => {
+    res.json(
+      await updateMyAddress(
+        req.customer.id,
+        req.params.addressId,
+        req.body ?? {}
+      )
+    );
+  })
+);
+
+router.delete(
+  "/me/addresses/:addressId",
+  jwtGuard,
+  requireCustomer,
+  asyncHandler(async (req, res) => {
+    res.json(await deleteMyAddress(req.customer.id, req.params.addressId));
+  })
+);
+
+router.post(
+  "/me/addresses/:addressId/default",
+  jwtGuard,
+  requireCustomer,
+  asyncHandler(async (req, res) => {
+    res.json(
+      await setDefaultMyAddress(req.customer.id, req.params.addressId)
+    );
+  })
+);
+
+// Close your own account. The password in the body confirms it is
+// really you; the last super admin is refused.
+router.delete(
+  "/me",
+  jwtGuard,
+  requireCustomer,
+  asyncHandler(async (req, res) => {
+    const { password } = req.body ?? {};
+    res.json(await deleteMyAccount(req.customer.id, { password }));
   })
 );
 

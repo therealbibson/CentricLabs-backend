@@ -1,5 +1,22 @@
 const mongoose = require("mongoose");
 
+// A saved delivery address. `id` is the store's own reference
+// ("AD-…") — the subdocuments carry no Mongo _id of their own, so the
+// same shape works in the in-memory store. One address is the default
+// and checkout offers it first.
+const AddressSchema = new mongoose.Schema(
+  {
+    _id: false,
+    id: { type: String, required: true },
+    label: { type: String, required: true, trim: true },
+    name: { type: String, required: true, trim: true },
+    phone: { type: String, trim: true },
+    address: { type: String, required: true, trim: true },
+    city: { type: String, trim: true },
+    isDefault: { type: Boolean, default: false },
+  }
+);
+
 // Customer accounts — the store's own sign-up. There is no separate
 // admin login: admins are ordinary customer accounts with role "admin"
 // (promote one with `npm run make-admin -- you@example.com`), and
@@ -20,6 +37,9 @@ const CustomerSchema = new mongoose.Schema(
     },
     phone: { type: String, trim: true },
     passwordHash: { type: String, required: true },
+    // Saved delivery addresses, managed in Settings. At most one is
+    // the default; the first address saved becomes the default.
+    addresses: { type: [AddressSchema], default: [] },
     // Email verification (added after accounts already existed):
     // false until the signup code is entered. Accounts created before
     // this field existed have no value and count as verified — see

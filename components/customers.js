@@ -452,6 +452,180 @@ async function getAllCustomers() {
     .map((c) => publicCustomer({ ...c, _id: undefined }));
 }
 
+// ---- My account settings (the Settings tab) ----
+
+function notFound(message) {
+  const err = new Error(message);
+  err.status = 404;
+  return err;
+}
+
+// Update your own profile: name and phone only. Email, role and
+// verification are never taken from the client here — an email change
+// would need re-verification, and a role change is a super-admin job.
+async function updateMyProfile(id, { name, phone }) {
+  if (!name || !String(name).trim()) {
+    throw badRequest("Your name is required.");
+  }
+  const updated = await updateCustomer(id, {
+    name: String(name).trim(),
+    phone: phone ? String(phone).trim() : undefined,
+  });
+  if (!updated) throw notFound("Account not found.");
+  return publicCustomer(updated);
+}
+
+// Change your own password while signed in. The current password must
+// match, and the new one must be at least 8 characters. Every other
+// session is signed out (token version bump, same as a reset) — and a
+// fresh token is returned so this session keeps working.
+async function changeMyPassword(id, { currentPassword, newPassword }) {
+  const customer = await findById(id);
+  if (!customer) throw notFound("Account not found.");
+  const matches = await bcrypt.compare(
+    String(currentPassword ?? ""),
+    customer.passwordHash
+  );
+  if (!matches) {
+    throw badRequest("Your current password is not correct.");
+  }
+  if (!newPassword || String(newPassword).length < 8) {
+    throw badRequest("Your new password must be at least 8 characters.");
+  }
+  const passwordHash = await bcrypt.hash(String(newPassword), 10);
+  const version = (customer.tokenVersion ?? 0) + 1;
+  const updated = await updateCustomer(id, {
+    passwordHash,
+    passwordChangedAt: new Date(),
+    tokenVersion: version,
+  });
+  await sendPasswordChangedEmail({
+    to: customer.email,
+    name: customer.name,
+  });
+  return { token: signToken(id, version), customer: publicCustomer(updated) };
+}
+
+function publicAddress(a) {
+  return {
+    id: a.id,
+    label: a.label,
+    name: a.name,
+    phone: a.phone,
+    address: a.address,
+    city: a.city,
+    isDefault: Boolean(a.isDefault),
+  };
+}
+
+function validateAddress(data) {
+  const label = String(data?.label ?? "").trim();
+  const name = String(data?.name ?? "").trim();
+  const address = String(data?.address ?? "").trim();
+  if (!label) {
+    throw badRequest("Give the address a label, e.g. Home or Office.");
+  }
+  if (!name) throw badRequest("The name for this address is required.");
+  if (!address) throw badRequest("The street address is required.");
+  return {
+    label,
+    name,
+    phone: data?.phone ? String(data.phone).trim() : undefined,
+    address,
+    city: data?.city ? String(data.city).trim() : undefined,
+  };
+}
+
+// The customer's own saved delivery addresses, oldest first.
+async function getMyAddresses(id) {
+  const customer = await findById(id);
+  if (!customer) throw notFound("Account not found.");
+  return (customer.addresses ?? []).map(publicAddress);
+}
+
+async function saveAddresses(id, addresses) {
+  const updated = await updateCustomer(id, { addresses });
+  return (updated.addresses ?? []).map(publicAddress);
+}
+
+async function addMyAddress(id, data) {
+  const customer = await findById(id);
+  if (!customer) throw notFound("Account not found.");
+  const clean = validateAddress(data);
+  const list = [...(customer.addresses ?? [])];
+  // The first address is the default; an explicit default clears the rest.
+  const isDefault = list.length === 0 || data?.isDefault === true;
+  if (isDefault) for (const a of list) a.isDefault = false;
+  list.push({ ...clean, id: newId("AD"), isDefault });
+  return saveAddresses(id, list);
+}
+
+async function updateMyAddress(id, addressId, data) {
+  const customer = await findById(id);
+  if (!customer) throw notFound("Account not found.");
+  const list = [...(customer.addresses ?? [])];
+  const idx = list.findIndex((a) => a.id === addressId);
+  if (idx === -1) throw notFound("Address not found.");
+  const clean = validateAddress({ ...list[idx], ...data });
+  const isDefault =
+    data?.isDefault === true ? true : Boolean(list[idx].isDefault);
+  if (isDefault) for (const a of list) a.isDefault = false;
+  list[idx] = { ...clean, id: addressId, isDefault };
+  return saveAddresses(id, list);
+}
+
+async function deleteMyAddress(id, addressId) {
+  const customer = await findById(id);
+  if (!customer) throw notFound("Account not found.");
+  const list = [...(customer.addresses ?? [])];
+  const idx = list.findIndex((a) => a.id === addressId);
+  if (idx === -1) throw notFound("Address not found.");
+  const [removed] = list.splice(idx, 1);
+  // Removing the default promotes the oldest remaining address.
+  if (removed.isDefault && list.length > 0) list[0].isDefault = true;
+  return saveAddresses(id, list);
+}
+
+async function setDefaultMyAddress(id, addressId) {
+  const customer = await findById(id);
+  if (!customer) throw notFound("Account not found.");
+  const list = [...(customer.addresses ?? [])];
+  if (!list.some((a) => a.id === addressId)) {
+    throw notFound("Address not found.");
+  }
+  for (const a of list) a.isDefault = a.id === addressId;
+  return saveAddresses(id, list);
+}
+
+// Close your own account. The password confirms it is really you.
+// Orders stay on the store's books (they are the store's records);
+// the account itself — and its saved addresses — are gone, and the
+// token stops working. The last super admin can never close their
+// account, or nobody would be left who can manage admins.
+async function deleteMyAccount(id, { password }) {
+  const customer = await findById(id);
+  if (!customer) throw notFound("Account not found.");
+  const matches = await bcrypt.compare(
+    String(password ?? ""),
+    customer.passwordHash
+  );
+  if (!matches) {
+    throw badRequest("Your password is not correct.");
+  }
+  if (customer.role === "super_admin" && (await countSuperAdmins()) <= 1) {
+    throw badRequest(
+      "You are the last super admin — promote another admin first."
+    );
+  }
+  if (isDbConnected()) {
+    await CustomerModel.findByIdAndDelete(id);
+  } else {
+    const idx = store.customers.findIndex((c) => c.id === String(id));
+    if (idx !== -1) store.customers.splice(idx, 1);
+  }
+  return { message: "Your account is closed." };
+}
+
 module.exports = {
   isJwtConfigured,
   jwtSecret,
@@ -465,6 +639,14 @@ module.exports = {
   resetPassword,
   getCustomerById,
   getCustomerRecord,
+  updateMyProfile,
+  changeMyPassword,
+  getMyAddresses,
+  addMyAddress,
+  updateMyAddress,
+  deleteMyAddress,
+  setDefaultMyAddress,
+  deleteMyAccount,
   getAllCustomers,
   countAdmins,
   countSuperAdmins,
