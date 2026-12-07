@@ -47,7 +47,9 @@ async function getStats() {
     totalProducts: allProducts.length,
     totalOrders: allOrders.length,
     revenue,
-    pendingQuotes: allQuotes.filter((q) => q.status === "new").length,
+    // Pending means still open — a quote marked "contacted" is not
+    // done yet, so it still counts. Only "done" quotes drop out.
+    pendingQuotes: allQuotes.filter((q) => q.status !== "done").length,
     totalQuotes: allQuotes.length,
     lowStock: allProducts.filter((p) => p.stock <= 5),
     recentOrders: allOrders.slice(0, 5),
