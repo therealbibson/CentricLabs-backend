@@ -9,6 +9,8 @@ const { setCustomerRole } = require("../components/customers");
 const {
   getContactSettings,
   updateContactSettings,
+  getBankSettings,
+  updateBankSettings,
 } = require("../components/siteSettings");
 const { notifyMarkedPaid } = require("../components/notifications");
 const {
@@ -39,6 +41,24 @@ router.put(
   requireAdmin,
   asyncHandler(async (req, res) => {
     res.json(await updateContactSettings(req.body || {}));
+  })
+);
+
+// Bank details for receiving payments — shown to customers at
+// bank-transfer checkout. Admin-managed; stored in the database.
+router.get(
+  "/bank-settings",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    res.json(await getBankSettings());
+  })
+);
+
+router.put(
+  "/bank-settings",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    res.json(await updateBankSettings(req.body || {}));
   })
 );
 

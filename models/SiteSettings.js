@@ -1,7 +1,8 @@
 const mongoose = require("mongoose");
 
 // Singleton public site settings edited from the admin dashboard.
-// The contact record uses key="contact".
+// The contact record uses key="contact"; the bank-transfer account
+// customers pay into uses key="bank".
 const SiteSettingsSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true },
@@ -15,6 +16,10 @@ const SiteSettingsSchema = new mongoose.Schema(
     x: { type: String, default: "" },
     linkedin: { type: String, default: "" },
     telegram: { type: String, default: "" },
+    // Bank details for receiving payments (key="bank" record).
+    bankName: { type: String, default: "" },
+    accountNumber: { type: String, default: "" },
+    accountName: { type: String, default: "" },
   },
   { timestamps: true }
 );

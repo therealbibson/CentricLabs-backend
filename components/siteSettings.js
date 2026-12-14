@@ -72,9 +72,89 @@ async function updateContactSettings(input) {
   return publicContact(record);
 }
 
+// Bank details for receiving payments — the account customers pay
+// into by bank transfer, shown at checkout. Edited in Admin →
+// Settings and stored in the database, not in .env. The old
+// BANK_NAME / BANK_ACCOUNT_NUMBER / BANK_ACCOUNT_NAME env vars are
+// read once, only to seed the database record the first time it is
+// missing, so the live account carries over without a gap; after
+// that the env vars are ignored and can be deleted. Note the env
+// values were filled in swapped (BANK_NAME held the account name,
+// BANK_ACCOUNT_NAME held the bank), so the seed maps them to the
+// fields they actually describe.
+const BANK_FIELDS = ["bankName", "accountNumber", "accountName"];
+
+function cleanBank(input = {}) {
+  const bank = {};
+  for (const field of BANK_FIELDS) {
+    const value = input[field];
+    bank[field] =
+      typeof value === "string" ? value.trim().slice(0, 200) : "";
+  }
+  bank.accountNumber = bank.accountNumber.replace(/[\s-]/g, "");
+  return bank;
+}
+
+function envBankSeed() {
+  return cleanBank({
+    bankName: process.env.BANK_ACCOUNT_NAME || "",
+    accountNumber: process.env.BANK_ACCOUNT_NUMBER || "",
+    accountName: process.env.BANK_NAME || "",
+  });
+}
+
+async function getBankSettings() {
+  if (!isDbConnected()) {
+    if (!store.bankSettings) store.bankSettings = envBankSeed();
+    return cleanBank(store.bankSettings);
+  }
+  const record = await SiteSettings.findOne({ key: "bank" }).lean();
+  if (record) return cleanBank(record);
+  // First read after the move from .env: carry the live account into
+  // the database so Admin → Settings owns it from here on.
+  const seed = envBankSeed();
+  await SiteSettings.findOneAndUpdate(
+    { key: "bank" },
+    { $set: seed },
+    { upsert: true, runValidators: true }
+  );
+  return seed;
+}
+
+async function updateBankSettings(input) {
+  const bank = cleanBank(input);
+  if (!bank.bankName || !bank.accountName) {
+    const error = new Error("Enter the bank name and the account name.");
+    error.status = 400;
+    throw error;
+  }
+  if (!/^\d{10}$/.test(bank.accountNumber)) {
+    const error = new Error(
+      "Enter a valid 10-digit account number."
+    );
+    error.status = 400;
+    throw error;
+  }
+
+  if (!isDbConnected()) {
+    store.bankSettings = bank;
+    return cleanBank(bank);
+  }
+
+  const record = await SiteSettings.findOneAndUpdate(
+    { key: "bank" },
+    { $set: bank },
+    { new: true, upsert: true, runValidators: true }
+  ).lean();
+  return cleanBank(record);
+}
+
 module.exports = {
   CONTACT_FIELDS,
   DEFAULT_CONTACT,
   getContactSettings,
   updateContactSettings,
+  BANK_FIELDS,
+  getBankSettings,
+  updateBankSettings,
 };
