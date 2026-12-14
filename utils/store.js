@@ -18,6 +18,7 @@ const store = {
   customers: [],
   notifications: [],
   authCodes: [],
+  contactSettings: null,
 };
 
 function newId(prefix) {

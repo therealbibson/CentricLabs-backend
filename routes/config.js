@@ -1,6 +1,8 @@
 const express = require("express");
 const { isPaystackConfigured, isFlutterwaveConfigured } = require("../components/payments");
 const { isEmailConfigured } = require("../components/notifications");
+const { getContactSettings } = require("../components/siteSettings");
+const { asyncHandler } = require("../middlewares/errorHandler");
 
 const router = express.Router();
 
@@ -10,7 +12,7 @@ const router = express.Router();
 // Bank details come from BANK_NAME / BANK_ACCOUNT_NUMBER /
 // BANK_ACCOUNT_NAME in the backend .env; when any is missing the
 // checkout says so plainly instead of showing a blank box.
-router.get("/", (req, res) => {
+router.get("/", asyncHandler(async (req, res) => {
   const bankName = process.env.BANK_NAME || "";
   const bankAccountNumber = process.env.BANK_ACCOUNT_NUMBER || "";
   const bankAccountName = process.env.BANK_ACCOUNT_NAME || "";
@@ -28,7 +30,8 @@ router.get("/", (req, res) => {
     notifications: {
       email: isEmailConfigured(),
     },
+    contact: await getContactSettings(),
   });
-});
+}));
 
 module.exports = router;

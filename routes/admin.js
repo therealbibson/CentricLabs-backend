@@ -6,6 +6,10 @@ const { getStats, getCustomers } = require("../components/admin");
 const { getQuotes } = require("../components/quotes");
 const { getOrderById, markOrderPaid } = require("../components/orders");
 const { setCustomerRole } = require("../components/customers");
+const {
+  getContactSettings,
+  updateContactSettings,
+} = require("../components/siteSettings");
 const { notifyMarkedPaid } = require("../components/notifications");
 const {
   isCloudinaryConfigured,
@@ -19,6 +23,22 @@ router.get(
   requireAdmin,
   asyncHandler(async (req, res) => {
     res.json(await getStats());
+  })
+);
+
+router.get(
+  "/contact-settings",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    res.json(await getContactSettings());
+  })
+);
+
+router.put(
+  "/contact-settings",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    res.json(await updateContactSettings(req.body || {}));
   })
 );
 
