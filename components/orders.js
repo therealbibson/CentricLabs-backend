@@ -6,6 +6,7 @@
  */
 const { isDbConnected } = require("../config/db");
 const OrderModel = require("../models/Order");
+const crypto = require("crypto");
 const { store, newId } = require("../utils/store");
 
 const ORDER_STATUSES = [
@@ -35,13 +36,39 @@ function toOrder(d) {
   };
 }
 
-async function getOrderById(id) {
+function publicOrder(order) {
+  if (!order) return null;
+  const { accessTokenHash, ...safe } = order;
+  return safe;
+}
+
+async function getOrderRecordById(id) {
   if (isDbConnected()) {
     const doc = await OrderModel.findOne({ orderId: id }).lean();
-    return doc ? toOrder(doc) : null;
+    return doc ? { ...toOrder(doc), accessTokenHash: doc.accessTokenHash } : null;
   }
   const order = store.orders.find((o) => o.id === id);
   return order ? { ...order } : null;
+}
+
+async function getOrderById(id) {
+  return publicOrder(await getOrderRecordById(id));
+}
+
+function hashAccessToken(token) {
+  return crypto.createHash("sha256").update(String(token)).digest("hex");
+}
+
+function makeAccessToken() {
+  const accessToken = crypto.randomBytes(32).toString("base64url");
+  return { accessToken, accessTokenHash: hashAccessToken(accessToken) };
+}
+
+function verifyOrderAccessToken(order, token) {
+  if (!order?.accessTokenHash || !token) return false;
+  const expected = Buffer.from(order.accessTokenHash, "hex");
+  const actual = Buffer.from(hashAccessToken(token), "hex");
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
 async function getOrders() {
@@ -49,116 +76,39 @@ async function getOrders() {
     const docs = await OrderModel.find().sort({ createdAt: -1 }).lean();
     return docs.map(toOrder);
   }
-  return [...store.orders].reverse();
+  return [...store.orders].reverse().map(publicOrder);
 }
 
-async function createOrder({ customer, items, paymentMethod, customerId }) {
-  const total = items.reduce(
-    (sum, it) => sum + Number(it.price || 0) * Number(it.qty || 1),
-    0
-  );
-  const order = {
-    id: newId("CL"),
-    customer: {
-      name: String(customer.name),
-      phone: String(customer.phone),
-      email: customer.email ? String(customer.email) : undefined,
-      address: String(customer.address),
-    },
-    items: items.map((it) => ({
-      id: String(it.id),
-      name: String(it.name),
-      price: Number(it.price),
-      qty: Number(it.qty || 1),
-    })),
-    total,
-    paymentMethod: paymentMethod ? String(paymentMethod) : "Pay on delivery",
-    paymentStatus: "unpaid",
-    paymentReference: undefined,
-    customerId: customerId ? String(customerId) : undefined,
-    status: "pending",
-    createdAt: new Date().toISOString(),
-  };
-  // Take the stock now — the order is placed, so the items are no
-  // longer for sale. Refuses the whole order (400) when there is not
-  // enough left. If the order record itself then fails to save, the
-  // stock is put back.
-  const { decrementStock, restoreStock } = require("./products");
-  await decrementStock(order.items);
-  try {
-    if (isDbConnected()) {
-      await OrderModel.create({
-        orderId: order.id,
-        customer: order.customer,
-        items: order.items,
-        total: order.total,
-        paymentMethod: order.paymentMethod,
-        paymentStatus: order.paymentStatus,
-        customerId: order.customerId,
-        status: order.status,
-      });
-    } else {
-      store.orders.push(order);
-    }
-  } catch (err) {
-    await restoreStock(order.items).catch(() => {});
+async function priceItems(items) {
+  const { getProductById } = require("./products");
+  if (!Array.isArray(items) || items.length === 0) {
+    const err = new Error("Your cart is empty.");
+    err.status = 400;
     throw err;
   }
-  return order;
-}
-
-// Create an order for an ONLINE payment, re-priced from the server's own
-// catalogue. The client only sends product ids + quantities — names and
-// prices are looked up here, so a tampered checkout can never change what
-// is actually charged. Throws an Error with a `status` of 400 for a bad
-// cart (unknown product id, bad quantity).
-async function createOnlineOrder({ customer, items, paymentMethod, paymentReference, customerId }) {
-  const { getProductById, decrementStock, restoreStock } = require("./products");
   const pricedItems = [];
   for (const it of items) {
-    const product = await getProductById(String(it.id));
+    const product = await getProductById(String(it?.id ?? ""));
     if (!product) {
       const err = new Error(
-        `Unknown product in cart: ${String(it.id)} — it may have been removed from the catalogue.`
+        `Unknown product in cart: ${String(it?.id ?? "")} — it may have been removed from the catalogue.`
       );
       err.status = 400;
       throw err;
     }
-    const qty = Number(it.qty || 1);
+    const qty = Number(it.qty);
     if (!Number.isInteger(qty) || qty < 1) {
       const err = new Error(`Invalid quantity for ${product.name}.`);
       err.status = 400;
       throw err;
     }
-    pricedItems.push({
-      id: product.id,
-      name: product.name,
-      price: product.price,
-      qty,
-    });
+    pricedItems.push({ id: product.id, name: product.name, price: product.price, qty });
   }
-  const total = pricedItems.reduce((sum, it) => sum + it.price * it.qty, 0);
-  const order = {
-    id: newId("CL"),
-    customer: {
-      name: String(customer.name),
-      phone: String(customer.phone),
-      email: customer.email ? String(customer.email) : undefined,
-      address: String(customer.address),
-    },
-    items: pricedItems,
-    total,
-    paymentMethod: String(paymentMethod),
-    paymentStatus: "unpaid",
-    paymentReference: String(paymentReference),
-    customerId: customerId ? String(customerId) : undefined,
-    status: "pending",
-    createdAt: new Date().toISOString(),
-  };
-  // Take the stock when the payment starts — the order is placed, so
-  // the items are reserved while the customer is on the provider's
-  // page. If the payment then fails or is abandoned, cancelling the
-  // order puts the stock back (see cancelOrder and the stale sweep).
+  return pricedItems;
+}
+
+async function saveNewOrder(order) {
+  const { decrementStock, restoreStock } = require("./products");
   await decrementStock(order.items);
   try {
     if (isDbConnected()) {
@@ -171,6 +121,7 @@ async function createOnlineOrder({ customer, items, paymentMethod, paymentRefere
         paymentStatus: order.paymentStatus,
         paymentReference: order.paymentReference,
         customerId: order.customerId,
+        accessTokenHash: order.accessTokenHash,
         status: order.status,
       });
     } else {
@@ -180,7 +131,57 @@ async function createOnlineOrder({ customer, items, paymentMethod, paymentRefere
     await restoreStock(order.items).catch(() => {});
     throw err;
   }
-  return order;
+}
+
+function buildOrder({ customer, items, paymentMethod, paymentReference, customerId }) {
+  const { accessToken, accessTokenHash } = makeAccessToken();
+  const order = {
+    id: newId("CL"),
+    customer: {
+      name: String(customer.name),
+      phone: String(customer.phone),
+      email: customer.email ? String(customer.email) : undefined,
+      address: String(customer.address),
+    },
+    items,
+    total: items.reduce((sum, it) => sum + it.price * it.qty, 0),
+    paymentMethod: paymentMethod ? String(paymentMethod) : "Pay on delivery",
+    paymentStatus: "unpaid",
+    paymentReference: paymentReference ? String(paymentReference) : undefined,
+    customerId: customerId ? String(customerId) : undefined,
+    accessTokenHash,
+    status: "pending",
+    createdAt: new Date().toISOString(),
+  };
+  return { order, accessToken };
+}
+
+// Manual orders (pay on delivery / bank transfer) are re-priced from
+// the server catalogue exactly like online payments. Client-sent
+// names/prices are ignored, and quantities must be positive integers.
+async function createOrder({ customer, items, paymentMethod, customerId }) {
+  const pricedItems = await priceItems(items);
+  const { order, accessToken } = buildOrder({
+    customer,
+    items: pricedItems,
+    paymentMethod,
+    customerId,
+  });
+  await saveNewOrder(order);
+  return { ...publicOrder(order), accessToken };
+}
+
+async function createOnlineOrder({ customer, items, paymentMethod, paymentReference, customerId }) {
+  const pricedItems = await priceItems(items);
+  const { order, accessToken } = buildOrder({
+    customer,
+    items: pricedItems,
+    paymentMethod,
+    paymentReference,
+    customerId,
+  });
+  await saveNewOrder(order);
+  return { ...publicOrder(order), accessToken };
 }
 
 async function getOrderByReference(paymentReference) {
@@ -226,70 +227,64 @@ async function markOrderPaid(id) {
   const order = store.orders.find((o) => o.id === id);
   if (!order) return { order: null, alreadyPaid: false };
   if (order.paymentStatus === "paid")
-    return { order: { ...order }, alreadyPaid: true };
+    return { order: publicOrder(order), alreadyPaid: true };
   order.paymentStatus = "paid";
   if (order.status === "pending") order.status = "confirmed";
-  return { order: { ...order }, alreadyPaid: false };
+  return { order: publicOrder(order), alreadyPaid: false };
 }
 
 async function updateOrderStatus(id, status) {
+  const { restoreStock } = require("./products");
   if (isDbConnected()) {
     const before = await OrderModel.findOne({ orderId: id }).lean();
     if (!before) return null;
+    if (before.status === status) return { id, status };
+    if (before.status === "cancelled") {
+      const err = new Error("A cancelled order cannot be reopened — place a new order instead.");
+      err.status = 400;
+      throw err;
+    }
     const doc = await OrderModel.findOneAndUpdate(
-      { orderId: id },
+      { orderId: id, status: before.status },
       { status },
       { new: true }
     ).lean();
-    // Cancelling gives the stock back — but only while the order was
-    // still pending or confirmed. Once it has shipped or been delivered
-    // the goods have left the store, so nothing comes back.
+    if (!doc) return updateOrderStatus(id, status);
     if (
-      doc &&
       status === "cancelled" &&
       (before.status === "pending" || before.status === "confirmed")
     ) {
-      const { restoreStock } = require("./products");
       await restoreStock(before.items).catch(() => {});
     }
-    return doc ? { id: doc.orderId, status: doc.status } : null;
+    return { id: doc.orderId, status: doc.status };
   }
   const order = store.orders.find((o) => o.id === id);
   if (!order) return null;
+  if (order.status === status) return { id: order.id, status };
+  if (order.status === "cancelled") {
+    const err = new Error("A cancelled order cannot be reopened — place a new order instead.");
+    err.status = 400;
+    throw err;
+  }
   const was = order.status;
   order.status = status;
-  if (
-    status === "cancelled" &&
-    (was === "pending" || was === "confirmed")
-  ) {
-    const { restoreStock } = require("./products");
+  if (status === "cancelled" && (was === "pending" || was === "confirmed")) {
     await restoreStock(order.items).catch(() => {});
   }
   return { id: order.id, status: order.status };
 }
 
-// Cancel an order that was never paid for — an abandoned online checkout
-// or a stale unpaid order. Only ever touches a still-pending, still-unpaid
-// order: a paid or already-moving order is never cancelled this way.
-// Returns the updated order, or null when nothing was cancelled (order
-// missing, or already paid / past pending).
 async function cancelOrder(id) {
   const { restoreStock } = require("./products");
   if (isDbConnected()) {
-    const doc = await OrderModel.findOne({ orderId: id }).lean();
-    if (!doc || doc.status !== "pending" || doc.paymentStatus !== "unpaid") {
-      return null;
-    }
     const updated = await OrderModel.findOneAndUpdate(
-      { orderId: id },
+      { orderId: id, status: "pending", paymentStatus: "unpaid" },
       { status: "cancelled" },
       { new: true }
     ).lean();
-    if (updated) {
-      // The stock this order was holding goes back on sale.
-      await restoreStock(doc.items).catch(() => {});
-    }
-    return updated ? toOrder(updated) : null;
+    if (!updated) return null;
+    await restoreStock(updated.items).catch(() => {});
+    return toOrder(updated);
   }
   const order = store.orders.find((o) => o.id === id);
   if (!order || order.status !== "pending" || order.paymentStatus !== "unpaid") {
@@ -297,7 +292,7 @@ async function cancelOrder(id) {
   }
   order.status = "cancelled";
   await restoreStock(order.items).catch(() => {});
-  return { ...order };
+  return publicOrder(order);
 }
 
 // Sweep for checkouts that were never orders: online orders whose
@@ -350,23 +345,20 @@ async function cancelStaleUnpaidOrders() {
 // marking it paid (after the money actually arrives) changes that.
 // Returns the updated order, or null when the order cannot take a claim.
 async function claimTransfer(id, { reference } = {}) {
+  const claim = {
+    transferClaimedAt: new Date(),
+    transferReference: reference ? String(reference).slice(0, 100) : undefined,
+  };
   if (isDbConnected()) {
-    const doc = await OrderModel.findOne({ orderId: id }).lean();
-    if (
-      !doc ||
-      doc.paymentMethod !== "Bank transfer" ||
-      doc.status !== "pending" ||
-      doc.paymentStatus !== "unpaid" ||
-      doc.transferClaimedAt
-    ) {
-      return null;
-    }
     const updated = await OrderModel.findOneAndUpdate(
-      { orderId: id },
       {
-        transferClaimedAt: new Date(),
-        transferReference: reference ? String(reference).slice(0, 100) : undefined,
+        orderId: id,
+        paymentMethod: "Bank transfer",
+        status: "pending",
+        paymentStatus: "unpaid",
+        transferClaimedAt: { $exists: false },
       },
+      claim,
       { new: true }
     ).lean();
     return updated ? toOrder(updated) : null;
@@ -381,15 +373,18 @@ async function claimTransfer(id, { reference } = {}) {
   ) {
     return null;
   }
-  order.transferClaimedAt = new Date().toISOString();
-  if (reference) order.transferReference = String(reference).slice(0, 100);
-  return { ...order };
+  order.transferClaimedAt = claim.transferClaimedAt.toISOString();
+  if (claim.transferReference) order.transferReference = claim.transferReference;
+  return publicOrder(order);
 }
 
 module.exports = {
   ORDER_STATUSES,
   getOrders,
   getOrderById,
+  getOrderRecordById,
+  verifyOrderAccessToken,
+  publicOrder,
   createOrder,
   createOnlineOrder,
   getOrderByReference,

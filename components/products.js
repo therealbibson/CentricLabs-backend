@@ -48,8 +48,34 @@ async function getProducts(category, search) {
 }
 
 async function getProductById(id) {
-  const list = await getProducts();
-  return list.find((p) => p.id === id) || null;
+  if (isDbConnected()) {
+    const doc = await ProductModel.findOne({ id }).lean();
+    if (doc) return toProduct(doc);
+    // Empty/unseeded DB fallback matches getProducts().
+    const count = await ProductModel.countDocuments();
+    if (count > 0) return null;
+  }
+  return store.products.find((p) => p.id === id) || null;
+}
+
+function validateProductValues(product) {
+  const checks = [
+    ["price", product.price],
+    ["stock", product.stock],
+  ];
+  if (product.oldPrice !== undefined) checks.push(["oldPrice", product.oldPrice]);
+  for (const [field, value] of checks) {
+    if (!Number.isFinite(value) || value < 0) {
+      const err = new Error(`${field} must be a number of 0 or more.`);
+      err.status = 400;
+      throw err;
+    }
+  }
+  if (!Number.isInteger(product.stock)) {
+    const err = new Error("stock must be a whole number.");
+    err.status = 400;
+    throw err;
+  }
 }
 
 async function getCategories() {
@@ -79,6 +105,7 @@ async function createProduct(data) {
     hero: false,
     image: String(data.image),
   };
+  validateProductValues(product);
   if (isDbConnected()) {
     const existing = await ProductModel.findOne({ id: product.id });
     if (existing) product.id = `${product.id}-${Date.now().toString(36)}`;
@@ -117,10 +144,16 @@ async function updateProduct(id, updates) {
   }
   if (patch.stock !== undefined) patch.stock = Number(patch.stock);
   if (patch.hero !== undefined) patch.hero = Boolean(patch.hero);
+  validateProductValues({
+    price: patch.price ?? 0,
+    stock: patch.stock ?? 0,
+    oldPrice: patch.oldPrice,
+  });
 
   if (isDbConnected()) {
     const doc = await ProductModel.findOneAndUpdate({ id }, patch, {
       new: true,
+      runValidators: true,
     }).lean();
     if (!doc) return null;
     // At most one hero product: setting one clears the flag on every
@@ -166,7 +199,12 @@ async function decrementStock(items) {
   const taken = [];
   try {
     for (const it of items) {
-      const qty = Number(it.qty || 1);
+      const qty = Number(it.qty);
+      if (!Number.isInteger(qty) || qty < 1) {
+        const err = new Error("Invalid item quantity.");
+        err.status = 400;
+        throw err;
+      }
       const id = String(it.id);
       if (isDbConnected()) {
         const doc = await ProductModel.findOneAndUpdate(
@@ -223,7 +261,8 @@ async function decrementStock(items) {
 // simply skipped, never an error.
 async function restoreStock(items) {
   for (const it of items) {
-    const qty = Number(it.qty || 1);
+    const qty = Number(it.qty);
+    if (!Number.isInteger(qty) || qty < 1) continue;
     const id = String(it.id);
     if (isDbConnected()) {
       await ProductModel.findOneAndUpdate(

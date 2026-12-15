@@ -1,6 +1,8 @@
 const express = require("express");
 const { asyncHandler } = require("../middlewares/errorHandler");
 const { requireCustomer } = require("../middlewares/customerAuth");
+const { rateLimit } = require("../middlewares/rateLimit");
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: "Too many sign-in attempts — wait a few minutes and try again." });
 const {
   isJwtConfigured,
   registerCustomer,
@@ -54,6 +56,7 @@ const router = express.Router();
 
 router.post(
   "/register",
+  authLimiter,
   jwtGuard,
   emailGuard,
   asyncHandler(async (req, res) => {
@@ -70,6 +73,7 @@ router.post(
 // the user in — and the welcome email goes out from verifyEmail.
 router.post(
   "/verify-email",
+  authLimiter,
   jwtGuard,
   asyncHandler(async (req, res) => {
     const { email, code } = req.body ?? {};
@@ -80,6 +84,7 @@ router.post(
 
 router.post(
   "/resend-code",
+  authLimiter,
   jwtGuard,
   emailGuard,
   asyncHandler(async (req, res) => {
@@ -91,6 +96,7 @@ router.post(
 
 router.post(
   "/login",
+  authLimiter,
   jwtGuard,
   asyncHandler(async (req, res) => {
     const { email, password } = req.body ?? {};
@@ -103,6 +109,7 @@ router.post(
 // account. Only an existing account gets a code.
 router.post(
   "/forgot-password",
+  authLimiter,
   jwtGuard,
   emailGuard,
   asyncHandler(async (req, res) => {
@@ -114,6 +121,7 @@ router.post(
 
 router.post(
   "/reset-password",
+  authLimiter,
   jwtGuard,
   asyncHandler(async (req, res) => {
     const { email, code, newPassword } = req.body ?? {};

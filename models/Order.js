@@ -13,11 +13,11 @@ const OrderSchema = new mongoose.Schema(
       {
         id: { type: String, required: true },
         name: { type: String, required: true },
-        price: { type: Number, required: true },
-        qty: { type: Number, required: true, default: 1 },
+        price: { type: Number, required: true, min: 0 },
+        qty: { type: Number, required: true, default: 1, min: 1 },
       },
     ],
-    total: { type: Number, required: true },
+    total: { type: Number, required: true, min: 0 },
     paymentMethod: { type: String, required: true, default: "Pay on delivery" },
     // "unpaid" until a provider confirms the money (or the admin records
     // it); "paid" only ever set after a successful provider verification.
@@ -38,6 +38,10 @@ const OrderSchema = new mongoose.Schema(
     // Registered customer who placed the order (customer accounts).
     // Guest orders have no customerId.
     customerId: { type: String },
+    // SHA-256 hash of the one-time order access token returned only to
+    // the buyer at creation. Lets a guest reopen/claim their bank
+    // transfer without making the order id alone a key to their PII.
+    accessTokenHash: { type: String },
     status: {
       type: String,
       required: true,

@@ -85,4 +85,4 @@ async function optionalCustomer(req, res, next) {
   next();
 }
 
-module.exports = { requireCustomer, optionalCustomer };
+module.exports = { requireCustomer, optionalCustomer, tokenRevokedByReset };

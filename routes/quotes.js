@@ -1,6 +1,8 @@
 const express = require("express");
 const { asyncHandler } = require("../middlewares/errorHandler");
 const { requireAdmin } = require("../middlewares/adminAuth");
+const { rateLimit } = require("../middlewares/rateLimit");
+const quoteLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: "Too many quote requests — wait a few minutes and try again." });
 const {
   QUOTE_STATUSES,
   getQuotes,
@@ -13,6 +15,7 @@ const router = express.Router();
 
 router.post(
   "/",
+  quoteLimiter,
   asyncHandler(async (req, res) => {
     const { serviceId, name, phone, email, details } = req.body ?? {};
     if (!serviceId || !name || !phone || !details) {
@@ -36,6 +39,7 @@ router.post(
 
 router.get(
   "/",
+  requireAdmin,
   asyncHandler(async (req, res) => {
     res.json(await getQuotes());
   })

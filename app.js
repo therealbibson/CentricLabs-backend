@@ -20,7 +20,23 @@ const notificationsRouter = require("./routes/notifications");
 const app = express();
 const PORT = process.env.PORT ? Number(process.env.PORT) : 4000;
 
-app.use(cors({ origin: true }));
+app.set("trust proxy", 1);
+const allowedOrigins = new Set([
+  "https://centric-labs-frontend.vercel.app",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL.replace(/\/$/, "")] : []),
+]);
+app.use(
+  cors({
+    origin(origin, callback) {
+      // Non-browser clients send no Origin; browser calls must come
+      // from the storefront (or local development).
+      if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+      return callback(new Error("Origin not allowed by CORS"));
+    },
+  })
+);
 app.use(express.json({ limit: "2mb" }));
 
 // Health

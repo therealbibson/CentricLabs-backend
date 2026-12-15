@@ -19,6 +19,7 @@ const {
   isJwtConfigured,
   getCustomerById,
 } = require("../components/customers");
+const { tokenRevokedByReset } = require("./customerAuth");
 
 function requireRoles(roles, forbiddenMessage) {
   return async function requireRole(req, res, next) {
@@ -40,6 +41,12 @@ function requireRoles(roles, forbiddenMessage) {
       payload = jwt.verify(token, jwtSecret());
     } catch {
       res.status(401).json({ error: "Sign in to continue." });
+      return;
+    }
+    if (await tokenRevokedByReset(payload)) {
+      res
+        .status(401)
+        .json({ error: "Your password was changed — sign in again." });
       return;
     }
     const customer = await getCustomerById(payload.sub);

@@ -2,10 +2,15 @@ const express = require("express");
 const { asyncHandler } = require("../middlewares/errorHandler");
 const { requireAdmin } = require("../middlewares/adminAuth");
 const { optionalCustomer } = require("../middlewares/customerAuth");
+const { rateLimit } = require("../middlewares/rateLimit");
+const orderLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, message: "Too many order attempts — wait a few minutes and try again." });
 const {
   ORDER_STATUSES,
   getOrders,
   getOrderById,
+  getOrderRecordById,
+  verifyOrderAccessToken,
+  publicOrder,
   createOrder,
   updateOrderStatus,
   claimTransfer,
@@ -18,8 +23,18 @@ const {
 
 const router = express.Router();
 
+function canAccessOrder(req, order) {
+  if (!order) return false;
+  if (req.customer?.role === "admin" || req.customer?.role === "super_admin") return true;
+  if (req.customer && order.customerId && order.customerId === req.customer.id) return true;
+  const token =
+    req.headers["x-order-token"] || req.query?.token || req.body?.accessToken;
+  return verifyOrderAccessToken(order, token);
+}
+
 router.post(
   "/",
+  orderLimiter,
   optionalCustomer,
   asyncHandler(async (req, res) => {
     const { customer, items, paymentMethod } = req.body ?? {};
@@ -72,22 +87,19 @@ router.post(
   "/:id/claim-transfer",
   optionalCustomer,
   asyncHandler(async (req, res) => {
-    const order = await getOrderById(req.params.id);
+    const order = await getOrderRecordById(req.params.id);
     if (!order) {
       res.status(404).json({ error: "Order not found." });
+      return;
+    }
+    if (!canAccessOrder(req, order)) {
+      res.status(403).json({ error: "That order is not yours." });
       return;
     }
     if (order.paymentMethod !== "Bank transfer") {
       res
         .status(400)
         .json({ error: "Only bank-transfer orders take a transfer claim." });
-      return;
-    }
-    // A signed-in buyer may only claim their own order. Guests claim
-    // the order they just placed in this session (no account to check
-    // against); the order id itself is the unguessable reference.
-    if (req.customer && order.customerId && order.customerId !== req.customer.id) {
-      res.status(403).json({ error: "That order is not yours." });
       return;
     }
     const claimed = await claimTransfer(req.params.id, {
@@ -109,22 +121,22 @@ router.post(
 // buyer sees the true total and the transfer steps live there, not on
 // the checkout page. Same ownership rule as the claim endpoint: a
 // signed-in buyer may only fetch their own order; guests fetch by the
-// order id, which is the unguessable reference. (GET /api/orders stays
+// private access token returned at creation. (GET /api/orders stays
 // admin-only.)
 router.get(
   "/:id",
   optionalCustomer,
   asyncHandler(async (req, res) => {
-    const order = await getOrderById(req.params.id);
+    const order = await getOrderRecordById(req.params.id);
     if (!order) {
       res.status(404).json({ error: "Order not found." });
       return;
     }
-    if (req.customer && order.customerId && order.customerId !== req.customer.id) {
+    if (!canAccessOrder(req, order)) {
       res.status(403).json({ error: "That order is not yours." });
       return;
     }
-    res.json(order);
+    res.json(publicOrder(order));
   })
 );
 
