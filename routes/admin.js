@@ -11,6 +11,8 @@ const {
   updateContactSettings,
   getBankSettings,
   updateBankSettings,
+  getHeroSettings,
+  updateHeroSettings,
 } = require("../components/siteSettings");
 const { notifyMarkedPaid } = require("../components/notifications");
 const {
@@ -59,6 +61,22 @@ router.put(
   requireAdmin,
   asyncHandler(async (req, res) => {
     res.json(await updateBankSettings(req.body || {}));
+  })
+);
+
+router.get(
+  "/hero-settings",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    res.json(await getHeroSettings());
+  })
+);
+
+router.put(
+  "/hero-settings",
+  requireAdmin,
+  asyncHandler(async (req, res) => {
+    res.json(await updateHeroSettings(req.body || {}));
   })
 );
 

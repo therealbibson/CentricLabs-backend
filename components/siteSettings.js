@@ -149,6 +149,50 @@ async function updateBankSettings(input) {
   return cleanBank(record);
 }
 
+// Homepage hero image — admin-managed so Abeeb can replace the
+// default Centric Labs signboard with a real storefront photo from
+// Admin → Settings without a code change.
+function cleanHero(input = {}) {
+  const imageUrl =
+    typeof input.imageUrl === "string"
+      ? input.imageUrl.trim().slice(0, 1500000)
+      : "";
+  return { imageUrl };
+}
+
+function validateHero(hero) {
+  if (
+    hero.imageUrl &&
+    !hero.imageUrl.startsWith("https://") &&
+    !hero.imageUrl.startsWith("data:image/")
+  ) {
+    const error = new Error("Upload an image or use a secure https image link.");
+    error.status = 400;
+    throw error;
+  }
+}
+
+async function getHeroSettings() {
+  if (!isDbConnected()) return cleanHero(store.heroSettings);
+  const record = await SiteSettings.findOne({ key: "hero" }).lean();
+  return cleanHero(record ? { imageUrl: record.heroImage } : {});
+}
+
+async function updateHeroSettings(input) {
+  const hero = cleanHero(input);
+  validateHero(hero);
+  if (!isDbConnected()) {
+    store.heroSettings = hero;
+    return hero;
+  }
+  await SiteSettings.findOneAndUpdate(
+    { key: "hero" },
+    { $set: { heroImage: hero.imageUrl } },
+    { upsert: true, runValidators: true }
+  );
+  return hero;
+}
+
 module.exports = {
   CONTACT_FIELDS,
   DEFAULT_CONTACT,
@@ -157,4 +201,6 @@ module.exports = {
   BANK_FIELDS,
   getBankSettings,
   updateBankSettings,
+  getHeroSettings,
+  updateHeroSettings,
 };

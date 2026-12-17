@@ -20,6 +20,9 @@ const SiteSettingsSchema = new mongoose.Schema(
     bankName: { type: String, default: "" },
     accountNumber: { type: String, default: "" },
     accountName: { type: String, default: "" },
+    // Homepage hero/storefront image (key="hero" record). Can be an
+    // uploaded image URL or a compressed data URI fallback.
+    heroImage: { type: String, default: "" },
   },
   { timestamps: true }
 );

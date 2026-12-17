@@ -4,6 +4,7 @@ const { isEmailConfigured } = require("../components/notifications");
 const {
   getContactSettings,
   getBankSettings,
+  getHeroSettings,
 } = require("../components/siteSettings");
 const { asyncHandler } = require("../middlewares/errorHandler");
 
@@ -34,6 +35,7 @@ router.get("/", asyncHandler(async (req, res) => {
       email: isEmailConfigured(),
     },
     contact: await getContactSettings(),
+    hero: await getHeroSettings(),
   });
 }));
 
